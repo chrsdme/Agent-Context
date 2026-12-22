@@ -31,7 +31,7 @@ printf 'changed\n' >> file.txt
 jq -nc --arg cwd "$REPO" --arg sid "$SESSION" '{hook_event_name:"PostToolUse",cwd:$cwd,session_id:$sid,tool_name:"Bash",tool_input:{command:"printf changed >> file.txt"}}' | "$AC" hook --harness codex >/dev/null
 jq -nc --arg cwd "$REPO" --arg sid "$SESSION" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"Implemented feature X and changed file.txt."}' | "$AC" hook --harness codex | jq -e 'type=="object"' >/dev/null
 "$AC" handoff --harness codex --mode rotate --objective 'Implement feature X' --next-action 'Run tests' >/dev/null
-grep -q 'Implement feature X' .ai/state/HANDOFF.md
+grep -q 'Implement feature X' .ai/state/HANDOFF.codex.md
 jq -nc --arg cwd "$REPO" --arg sid "$SESSION" '{hook_event_name:"SessionEnd",cwd:$cwd,session_id:$sid,reason:"clear"}' | "$AC" hook --harness codex | jq -e 'type=="object"' >/dev/null
 NEW=def456
 jq -nc --arg cwd "$REPO" --arg sid "$NEW" '{hook_event_name:"SessionStart",source:"clear",cwd:$cwd,session_id:$sid,transcript_path:"/tmp/demo2.jsonl"}' | "$AC" hook --harness codex | jq -er '.hookSpecificOutput.additionalContext' | grep -q 'Implement feature X'
@@ -166,15 +166,15 @@ STATE_FILE="$(find "$AGENT_CONTEXT_STATE_DIR/repos" -path '*active*' -name state
 ! grep -qF 'AKIAFAKEEXAMPLEKEYID' "$STATE_FILE"
 ! grep -qF 'fakepassword' "$STATE_FILE"
 ! grep -qF 'fakesessionvalue1234567890' "$STATE_FILE"
-! grep -qF "$JWT" "$REPO6/.ai/state/HANDOFF.md"
-! grep -qF 'fakeapitoken1234567890' "$REPO6/.ai/state/HANDOFF.md"
-grep -q 'REDACTED' "$REPO6/.ai/state/HANDOFF.md"
+! grep -qF "$JWT" "$REPO6/.ai/state/HANDOFF.$H.md"
+! grep -qF 'fakeapitoken1234567890' "$REPO6/.ai/state/HANDOFF.$H.md"
+grep -q 'REDACTED' "$REPO6/.ai/state/HANDOFF.$H.md"
 # A real 40-char git SHA must survive redaction untouched.
 REALHEAD="$(git -C "$REPO6" rev-parse HEAD)"
-grep -qF "$REALHEAD" "$REPO6/.ai/state/HANDOFF.md"
+grep -qF "$REALHEAD" "$REPO6/.ai/state/HANDOFF.$H.md"
 
 # Suggested-skills section is present in handoff output.
-grep -q 'Suggested skills for next session' "$REPO6/.ai/state/HANDOFF.md"
+grep -q 'Suggested skills for next session' "$REPO6/.ai/state/HANDOFF.$H.md"
 
 # Claim-checker: an unverified "tests pass" claim must be flagged.
 REPO7="$TMP/repo7-$H"
@@ -191,9 +191,9 @@ jq -nc --arg cwd "$REPO7" --arg sid "$C1" '{hook_event_name:"SessionStart",sourc
 jq -nc --arg cwd "$REPO7" --arg sid "$C1" '{hook_event_name:"UserPromptSubmit",cwd:$cwd,session_id:$sid,prompt:"fix bug"}' | "$AC" hook --harness "$H" >/dev/null
 jq -nc --arg cwd "$REPO7" --arg sid "$C1" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"Done. All tests pass and I committed the changes."}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO7" --harness "$H" --session-id "$C1" --mode rotate --objective "fix bug" --next-action "none" >/dev/null
-grep -q 'Claim check' "$REPO7/.ai/state/HANDOFF.md"
-grep -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.md"
-grep -q 'HEAD is unchanged' "$REPO7/.ai/state/HANDOFF.md"
+grep -q 'Claim check' "$REPO7/.ai/state/HANDOFF.$H.md"
+grep -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.$H.md"
+grep -q 'HEAD is unchanged' "$REPO7/.ai/state/HANDOFF.$H.md"
 
 # Claim-checker: a verified "tests pass" claim (matching pytest tool call) must NOT be flagged.
 C2="claim222-$H"
@@ -202,7 +202,7 @@ jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"UserPromptSubmit",c
 jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"PostToolUse",cwd:$cwd,session_id:$sid,tool_name:"Bash",tool_input:{command:"pytest -q"},tool_response:{is_error:false}}' | "$AC" hook --harness "$H" >/dev/null
 jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"All tests pass."}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO7" --harness "$H" --session-id "$C2" --mode rotate --objective "fix bug 2" --next-action "none" >/dev/null
-! grep -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.md"
+! grep -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.$H.md"
 
 # Acknowledge: recovery-side accept/reject/needs-clarification is logged.
 "$AC" acknowledge --repo "$REPO7" --harness "$H" --session-id "$C2" --status accepted --note "looked fine" >/dev/null
@@ -246,7 +246,7 @@ jq -nc --arg cwd "$REPO8" --arg sid "$J3" '{hook_event_name:"UserPromptSubmit",c
 jq -nc --arg cwd "$REPO8" --arg sid "$J3" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"done"}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO8" --harness "$H" --session-id "$J3" --mode rotate --objective "work" --next-action "next" >/dev/null
 J3_DIR="$(dirname "$(find "$AGENT_CONTEXT_STATE_DIR/repos" -path '*active*' -name state.json | xargs grep -l "$J3" | head -1)")"
-echo 'STALE-CANONICAL-PLACEHOLDER' > "$REPO8/.ai/state/HANDOFF.md"
+echo 'STALE-CANONICAL-PLACEHOLDER' > "$REPO8/.ai/state/HANDOFF.$H.md"
 python3 - "$J3_DIR" <<'PY6'
 import json,sys,time
 from pathlib import Path
@@ -255,8 +255,8 @@ d=Path(sys.argv[1])
 PY6
 J4="journal444-$H"
 jq -nc --arg cwd "$REPO8" --arg sid "$J4" '{hook_event_name:"SessionStart",source:"startup",cwd:$cwd,session_id:$sid}' | "$AC" hook --harness "$H" >/dev/null
-! grep -q 'STALE-CANONICAL-PLACEHOLDER' "$REPO8/.ai/state/HANDOFF.md"
-grep -q 'work' "$REPO8/.ai/state/HANDOFF.md"
+! grep -q 'STALE-CANONICAL-PLACEHOLDER' "$REPO8/.ai/state/HANDOFF.$H.md"
+grep -q 'work' "$REPO8/.ai/state/HANDOFF.$H.md"
 
 # Fail-open: malformed stdin, and an unwritable state directory, must never make the hook exit non-zero
 # (agent-context registers no PreToolUse hook on either harness, so it structurally cannot block a tool call either way).
@@ -299,17 +299,17 @@ jq -nc --arg cwd "$REPO9" --arg sid "$Y1" '{hook_event_name:"SessionStart",sourc
 jq -nc --arg cwd "$REPO9" --arg sid "$Y1" '{hook_event_name:"UserPromptSubmit",cwd:$cwd,session_id:$sid,prompt:"do thing"}' | "$AC" hook --harness "$H" >/dev/null
 jq -nc --arg cwd "$REPO9" --arg sid "$Y1" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"done"}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO9" --harness "$H" --session-id "$Y1" --mode rotate --objective "do thing" --next-action "verify" >/dev/null
-head -1 "$REPO9/.ai/state/HANDOFF.md" | grep -q '# Session Handoff'
-grep -q "^project: yaml-test-$H" "$REPO9/.ai/state/HANDOFF.md"
-grep -q '^suggested_skills:' "$REPO9/.ai/state/HANDOFF.md"
+head -1 "$REPO9/.ai/state/HANDOFF.$H.md" | grep -q '# Session Handoff'
+grep -q "^project: yaml-test-$H" "$REPO9/.ai/state/HANDOFF.$H.md"
+grep -q '^suggested_skills:' "$REPO9/.ai/state/HANDOFF.$H.md"
 python3 -c "
 import yaml,sys
-d=yaml.safe_load(open('$REPO9/.ai/state/HANDOFF.md'))
+d=yaml.safe_load(open('$REPO9/.ai/state/HANDOFF.$H.md'))
 assert isinstance(d,dict) and d.get('project')=='yaml-test-$H'
 " 2>/dev/null || python3 -c "
 # PyYAML unavailable in this environment; fall back to a structural sanity check only.
 import re
-t=open('$REPO9/.ai/state/HANDOFF.md').read()
+t=open('$REPO9/.ai/state/HANDOFF.$H.md').read()
 assert re.search(r'^project: yaml-test-$H\$',t,re.M)
 "
 done
@@ -563,6 +563,10 @@ block=m.group(1)
 assert 'do not run' in block and 'reconfirm repository identity' in block, 'old block was not replaced with the updated template'
 PY10
 
+# v1.3 hardening scenarios (share this script's HOME/state/helpers).
+# shellcheck source=tests/hardening.sh
+source "$ROOT_DIR/tests/hardening.sh"
+
 echo 'PASS: init + exact-root project files'
 echo 'PASS: rolling prompt/Stop checkpoint'
 echo 'PASS: material PostToolUse checkpoint'
@@ -598,4 +602,5 @@ echo 'PASS: repeated non-material PostToolUse does not grow hook_events_seen or 
 echo 'PASS: fail-open behavior intact after hook_events_seen change'
 echo 'PASS: managed IDENTITY block states read-only exemption and fail-closed write/mismatch behavior'
 echo 'PASS: agent-context init replaces a stale managed IDENTITY block on re-init'
-echo 'SELFTEST PASS'
+for m in "${HPASS[@]}"; do echo "PASS: $m"; done
+echo "SELFTEST PASS (${#HPASS[@]} v1.3 scenarios)"
