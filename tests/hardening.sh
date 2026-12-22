@@ -634,6 +634,11 @@ f2h claude f2w F2-FIX WAIT-FIX >/dev/null
 ! git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
 hpass 'F2: one handoff file per agent, no blocking; newest by content wins; other agent open items shown until superseded; same-agent replace is reported; .gitignore self-repairs'
 
+# ---- F2b: session start and handoff inside the same second, both orders, plus states saved at whole seconds ----
+SS="$TMP/samesecond"; mkrepo "$SS"; "$AC" init --repo "$SS" --project samesecond >/dev/null
+AGENT_CONTEXT_STATE_DIR="$TMP/samesecond-state" python3 "$ROOT_DIR/tests/same_second.py" "$AC" "$SS"
+hpass 'F2b: no false "Replaced" when a handoff precedes the session start within one second; a later one still warns; whole-second states handled'
+
 # ---- F3: "Last request" skips the handoff command itself (/handoff and $handoff) ----
 F3="$TMP/f3"; mkrepo "$F3"; "$AC" init --repo "$F3" --project f3 >/dev/null
 f3card() { # f3card <harness> <sid> <handoff-prompt> [finish: stop|nostop] [repeats]
