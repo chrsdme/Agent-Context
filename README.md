@@ -2,7 +2,8 @@
 
 English | [Română](README.ro.md)
 
-Provider-neutral project continuity and recovery for Claude Code and Codex.
+Provider-neutral project continuity and recovery for Claude Code and Codex, plus manual handoff and
+recovery for [Freebuff](#freebuff-no-hooks).
 
 It keeps a small, bounded "what was I doing" record for each Git repository you work in, so a
 new session (after `/clear`, a crash, a context-window rotation, or just opening a new terminal)
@@ -48,7 +49,7 @@ from anywhere).
   archives per repository — everything else is pruned automatically.
 - The full provider transcript is only ever referenced by path, never loaded automatically.
 - Explicit, opt-in durable handoff: nothing is written there without an `agent-context handoff` call.
-  Each agent has its own file, `HANDOFF.claude.md` / `HANDOFF.codex.md`, written at once, so agents
+  Each agent has its own file, `HANDOFF.claude.md` / `HANDOFF.codex.md` / `HANDOFF.freebuff.md`, written at once, so agents
   never block or overwrite each other. The start card follows the newest one (by the date inside the
   file) and lists the other agent's open *Waiting on user* items until a session that started after
   them has handed off. With two windows of the same agent, the later write wins and is told which
@@ -61,9 +62,10 @@ from anywhere).
 agent-context init
 agent-context doctor
 agent-context doctor --all-projects
+agent-context recover                  # the same card a new session gets
 agent-context recover --list
-agent-context recover --session <id>
-agent-context handoff --harness claude|codex --mode rotate --objective ... --next-action ... \
+agent-context recover --session <id>   # one session in full
+agent-context handoff --harness claude|codex|freebuff --mode rotate --objective ... --next-action ... \
     [--waiting-on ...] [--decisions ...] [--deployed ...]     # the last three can be repeated
 agent-context dump --on|--off|--show|--clear
 agent-context init --no-commit-handoff
@@ -76,6 +78,8 @@ agent-context set-default-format --format md|yaml
 Claude Code explicit handoff: `/handoff`
 
 Codex explicit handoff: `$handoff`
+
+Freebuff explicit handoff: `/skill:handoff`
 
 The handoff fields come from the agent, not from git or from a model inside `agent-context`. The
 `handoff` skills give the agent a template with all five flags; if `--waiting-on`, `--decisions` or
@@ -117,6 +121,44 @@ settings file exactly, copy its `*.agent-context-backup-<ts>` back over it.
 
 Codex non-managed hooks require review/trust through `/hooks` before they run.
 
+## Freebuff (no hooks)
+
+```bash
+./install.sh --claude        # or --codex / --both: installs the agent-context binary from this version
+./install.sh --freebuff      # copies only the skill to ~/.agents/skills/handoff/SKILL.md
+```
+
+`--freebuff` writes nothing else: `~/.agents/hooks.json` and the `mcp.json` files are never read or
+written. It warns if the installed binary is too old for `--harness freebuff`. Remove it with
+`./install.sh --freebuff --uninstall`.
+
+**What works**
+
+- `/skill:handoff` writes `.ai/state/HANDOFF.freebuff.md` (session id generated locally). The project
+  must already have been set up with `agent-context init`.
+- `agent-context recover` prints the same card Claude Code and Codex get at session start, including
+  their open *Waiting on user* items. The skill runs it once per chat; you can also ask the agent to.
+- Claude Code and Codex see the Freebuff handoff on their start card. As between those two, a session
+  that started after it and then hands off is considered to have seen it: include what is still open.
+
+**What does not work**
+
+- No automatic card at the start of a chat.
+- No checkpoint or archive on `/clear`, a new chat or a crash: what you did not hand off is not saved.
+- No event journal, so no claim check, no *Last request* / *Last reply* and nothing in `recover --list`.
+- A second Freebuff handoff replaces the first one; it lists the waiting items it dropped.
+
+**Why no hooks are installed.** Measured on Freebuff Desktop 0.0.212 (Linux): hooks are read from
+`~/.agents/hooks.json`, which is global to all projects; only `PreToolUse` and `PostToolUse` run (no
+session start/stop or prompt events); the payload has no `session_id` or `transcript_path`; and exit
+code 2 in `PreToolUse` blocks the tool. That gives little to record, and one faulty hook would block
+Freebuff everywhere.
+
+**Skill name.** Freebuff also reads `~/.claude/skills`, where the Claude Code skill is called
+`handoff` too. In the Codebuff SDK source `~/.agents/skills` wins over `~/.claude/skills`, and a
+project skill wins over both; this was not checked in Freebuff Desktop. A correct run ends with
+`HANDOFF.freebuff.md`.
+
 ## Project onboarding
 
 ```bash
@@ -155,7 +197,7 @@ when you want. But once you commit and push, the handoff **is on the remote**.
   safety net, not a guarantee. Read it before you push.
 - The handoff carries only portable identifiers (repository name, branch, HEAD hash, session id).
   Local paths, `$HOME` and the host name are stripped before writing, and the transcript path is
-  kept only in local state (`agent-context recover` prints it on your terminal). Free text you or the
+  kept only in local state (`agent-context recover --session <id>` prints it on your terminal). Free text you or the
   agent put in `--objective`/`--next-action`/`--note` is scrubbed the same way.
 - **To stop it** (public or sensitive repositories): set `commit = false` under `[handoff]` in
   `.ai/project-context.toml` (or run `agent-context init --no-commit-handoff` on a new repo) and

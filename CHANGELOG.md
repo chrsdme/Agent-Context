@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Freebuff adapter v0 (no hooks)
+
+- `--harness freebuff` for `handoff`, `recover` and `acknowledge`: writes `HANDOFF.freebuff.md` with a
+  locally generated session id; no session state and no hooks. Refused without a matching manifest.
+- New Freebuff `handoff` skill; `install.sh --freebuff [--uninstall] [--dry-run]` copies only that file.
+- `doctor` shows a Freebuff section when the skill is installed.
+- **Behaviour change:** `recover` without `--session` now prints the start card (it used to print one
+  session in full; use `recover --session <id>` for that, including the local transcript path).
+- Existing projects get `!.ai/state/HANDOFF.freebuff.md` in `.gitignore` at the next `init` or
+  `handoff` (`commit = true`). Re-run `init` to update the `AGENTS.md` block.
+
 ## v1.3 — hardening
 
 Fixes after the real-session test
