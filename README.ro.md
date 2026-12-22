@@ -78,7 +78,7 @@ Handoff explicit în Claude Code: `/handoff`
 
 Handoff explicit în Codex: `$handoff`
 
-Handoff explicit în Freebuff: `/skill:handoff`
+Handoff explicit în Freebuff: `/handoff`
 
 Câmpurile de handoff le completează agentul; nu vin din git și nici de la un model din
 `agent-context`. Skill-urile `handoff` îi dau agentului un șablon cu toate cele cinci flag-uri; dacă
@@ -126,12 +126,18 @@ de setări, copiază înapoi `*.agent-context-backup-<ts>`.
 ```
 
 `--freebuff` nu scrie altceva: `~/.agents/hooks.json` și fișierele `mcp.json` nu sunt nici citite,
-nici scrise. Avertizează dacă binarul instalat este prea vechi pentru `--harness freebuff`. Se scoate
+nici scrise.
+
+Apoi, în Freebuff Desktop, folosește **Install skill** și dă calea `~/.agents/skills/handoff/SKILL.md`:
+pe 0.0.212 skill-ul nu a apărut în listă până la acest pas. Repetă-l după actualizarea skill-ului (nu
+s-a verificat dacă Freebuff păstrează o copie proprie).
+
+Avertizează dacă binarul instalat este prea vechi pentru `--harness freebuff`. Se scoate
 cu `./install.sh --freebuff --uninstall`.
 
 **Ce merge**
 
-- `/skill:handoff` scrie `.ai/state/HANDOFF.freebuff.md` (id de sesiune generat local). Proiectul
+- `/handoff` scrie `.ai/state/HANDOFF.freebuff.md` (id de sesiune generat local). Proiectul
   trebuie să fi fost pregătit cu `agent-context init`.
 - `agent-context recover` afișează același card pe care Claude Code și Codex îl primesc la pornire,
   inclusiv punctele lor *Waiting on user* deschise. Skill-ul îl rulează o dată pe chat; poți să-i

@@ -79,7 +79,7 @@ Claude Code explicit handoff: `/handoff`
 
 Codex explicit handoff: `$handoff`
 
-Freebuff explicit handoff: `/skill:handoff`
+Freebuff explicit handoff: `/handoff`
 
 The handoff fields come from the agent, not from git or from a model inside `agent-context`. The
 `handoff` skills give the agent a template with all five flags; if `--waiting-on`, `--decisions` or
@@ -129,12 +129,18 @@ Codex non-managed hooks require review/trust through `/hooks` before they run.
 ```
 
 `--freebuff` writes nothing else: `~/.agents/hooks.json` and the `mcp.json` files are never read or
-written. It warns if the installed binary is too old for `--harness freebuff`. Remove it with
+written.
+
+Then, in Freebuff Desktop, use **Install skill** and give it `~/.agents/skills/handoff/SKILL.md`: on
+0.0.212 the skill did not appear in the list until this was done. Repeat it after updating the skill
+(not checked whether Freebuff keeps its own copy).
+
+It warns if the installed binary is too old for `--harness freebuff`. Remove it with
 `./install.sh --freebuff --uninstall`.
 
 **What works**
 
-- `/skill:handoff` writes `.ai/state/HANDOFF.freebuff.md` (session id generated locally). The project
+- `/handoff` writes `.ai/state/HANDOFF.freebuff.md` (session id generated locally). The project
   must already have been set up with `agent-context init`.
 - `agent-context recover` prints the same card Claude Code and Codex get at session start, including
   their open *Waiting on user* items. The skill runs it once per chat; you can also ask the agent to.

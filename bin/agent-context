@@ -51,7 +51,7 @@ This is the canonical durable handoff for this repository.
 Rolling per-turn recovery state is stored outside Git by `agent-context`.
 
 `/handoff` (Claude Code) writes HANDOFF.claude.md, `$handoff` (Codex) writes HANDOFF.codex.md and
-`/skill:handoff` (Freebuff) writes HANDOFF.freebuff.md, next to this file.
+`/handoff` (Freebuff) writes HANDOFF.freebuff.md, next to this file.
 '''
 
 CLAUDE_IMPORT='@AGENTS.md'
