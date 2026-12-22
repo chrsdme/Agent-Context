@@ -777,6 +777,9 @@ grep -q '^Last request: PARENT-TASK' <<<"$(hk "$DG" claude SessionStart next1 '{
 ( cd "$DG" && AGENT_DELEGATE_DEPTH=1 assert_rc 4 "$AC" handoff --harness claude --session-id par --objective o --next-action n 2>/dev/null )
 test ! -e "$DG/.ai/state/HANDOFF.claude.md"
 # Negative control: without the variable the same child does take over the card.
+# sleep 1: the predecessor is the session with the latest activity, kept in whole seconds (activity_epoch). If the parent
+# and the child work within the same second they tie and the parent wins, so this check failed intermittently.
+sleep 1
 AGENT_DELEGATE_DEPTH=0 dg_child >/dev/null
 grep -q '^Last request: CHILD-TASK' <<<"$(hk "$DG" claude SessionStart next2 '{"source":"startup"}' | jq -r '.hookSpecificOutput.additionalContext')"
 "$AC" event --repo "$DG" --type delegation --id d-1 --target codex --mode read-only --duration 7 --exit-code 0
