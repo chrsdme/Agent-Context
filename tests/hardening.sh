@@ -741,3 +741,22 @@ f9 UserPromptSubmit f9a '{"prompt":"next"}' >/dev/null; f9 Stop f9a '{"last_assi
 f9 SessionEnd f9a '{"reason":"clear"}' >/dev/null
 C="$(f9 SessionStart f9c '{"source":"startup"}' | card_of)"; grep -q '^Last reply: F9-DONE' <<<"$C"; ! grep -q '^Reply to the previous' <<<"$C"
 hpass 'F9: recover --session skips the empty resumed state; card labels the earlier reply when a request is unfinished'
+
+# ---- R1: a durable handoff without a predecessor session: the card uses it and does not ask for the workstream ----
+R1="$TMP/r1"; mkrepo "$R1"; "$AC" init --repo "$R1" --project r1 >/dev/null
+r1card() { AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-$1" hk "$R1" claude SessionStart "$1" '{"source":"startup"}' | card_of; }
+# negative: neither a handoff nor a predecessor: the request stays.
+C="$(r1card r1none)"; grep -q '^No predecessor: .*ask for the workstream' <<<"$C"
+# positive: HANDOFF.claude.md exists, the session state is gone (other machine, purged state).
+AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-old" hk "$R1" claude SessionStart r1old '{"source":"startup"}' >/dev/null
+AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-old" "$AC" handoff --repo "$R1" --harness claude --session-id r1old --objective 'R1-OBJ' --next-action 'R1-NEXT' --waiting-on 'R1-WAIT' >/dev/null
+C="$(r1card r1new)"
+grep -q '^NEXT ACTION: R1-NEXT' <<<"$C"; grep -q 'R1-WAIT' <<<"$C"; grep -q '^Handoff: .ai/state/HANDOFF.claude.md \[present\]' <<<"$C"
+if grep -qi 'workstream' <<<"$C"; then echo 'R1: card with a durable handoff still asks for the workstream'; exit 1; fi
+grep -q '^No predecessor session: continue from .ai/state/HANDOFF.claude.md' <<<"$C"
+# negative: a handoff from an unrelated history is ignored, so the request stays.
+printf '# Session Handoff\n\n- HEAD: `%s`\n\n## Next action\n\nR1-FOREIGN\n' 0123456789abcdef0123456789abcdef01234567 > "$R1/.ai/state/HANDOFF.claude.md"
+C="$(r1card r1foreign)"; grep -q 'ask for the workstream' <<<"$C"
+# the managed AGENTS.md block says the same as the card.
+grep -q 'names no durable handoff' "$R1/AGENTS.md"
+hpass 'R1: with a durable handoff and no predecessor the card continues from it; without one it still asks for the workstream'

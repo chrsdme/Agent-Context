@@ -33,7 +33,7 @@ CONTINUITY='''<!-- AGENT-CONTEXT-CONTINUITY -->
 
 - Handoff: `.ai/state/HANDOFF.claude.md` / `HANDOFF.codex.md` / `HANDOFF.freebuff.md`, newest wins; manifest: `.ai/project-context.toml`. Identity is the root commit hash (`root_commits`), never a path.
 - At a session boundary write a handoff (`/handoff`) and start fresh instead of rediscovering the repo.
-- If the start card says no exact predecessor was found, do NOT search legacy handovers, logs or git history to rebuild it: report the miss, use `agent-context recover --list`, or ask for the workstream.
+- If the start card says no exact predecessor was found and names no durable handoff to continue from, do NOT search legacy handovers, logs or git history to rebuild it: report the miss, use `agent-context recover --list`, or ask for the workstream.
 <!-- /AGENT-CONTEXT-CONTINUITY -->'''
 
 IDENTITY='''<!-- AGENT-CONTEXT-PROJECT-IDENTITY-GUARD -->
@@ -859,6 +859,8 @@ def context_card(root,h,payload,prior_sid=None,snap=None,healed=None):
                 label='Reply to the previous request: ' if real_prompt(pred.get('pending_prompt')) else 'Last reply: '
                 st.append(label+one_line(last['assistant'],int(300*sc)))
             st.append(f"Predecessor: {pred.get('harness')} {pred.get('updated_at')} session={pred.get('session_id')} status={pred.get('status')}")
+        elif durable:
+            st.append(f"No predecessor session: continue from {durable['rel']}; do NOT search legacy handovers, logs or git history.")
         else:
             st.append('No predecessor: do NOT search legacy handovers, logs or git history to rebuild it; report the miss and ask for the workstream.')
         if foreign: st.append(f"Durable handoff was written at commit {foreign['head'][:12]}, not on this branch's history: ignored.")

@@ -2,6 +2,8 @@
 
 ## Unreleased — Freebuff adapter v0 (no hooks)
 
+- Fix: the start card no longer asks for the workstream when a durable handoff exists but no
+  predecessor session does; it says to continue from that file. Re-run `init` to update the `AGENTS.md` block.
 - `--harness freebuff` for `handoff`, `recover` and `acknowledge`: writes `HANDOFF.freebuff.md` with a
   locally generated session id; no session state and no hooks. Refused without a matching manifest.
 - New Freebuff `handoff` skill; `install.sh --freebuff [--uninstall] [--dry-run]` copies only that file.
