@@ -566,6 +566,8 @@ PY10
 # v1.3 hardening scenarios (share this script's HOME/state/helpers).
 # shellcheck source=tests/hardening.sh
 source "$ROOT_DIR/tests/hardening.sh"
+# shellcheck source=tests/freebuff.sh
+source "$ROOT_DIR/tests/freebuff.sh"
 
 echo 'PASS: init + exact-root project files'
 echo 'PASS: rolling prompt/Stop checkpoint'

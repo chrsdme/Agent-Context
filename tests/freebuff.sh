@@ -1,0 +1,48 @@
+# Freebuff adapter v0 (no hooks). Sourced by selftest.sh after hardening.sh (uses $AC, $TMP, mkrepo, hk, card_of, hpass).
+no() { if "$@"; then echo "negative assertion failed: $*"; exit 1; fi; }  # a bare `! cmd` never trips set -e
+
+# ---- G1: --harness freebuff, handoff file only, cards in both directions ----
+FB="$TMP/fb1"; mkrepo "$FB"; "$AC" init --repo "$FB" --project fb1 >/dev/null
+fbh() { "$AC" handoff --repo "$FB" --harness freebuff "$@"; }
+fbc() { hk "$FB" claude SessionStart "$1" '{"source":"startup"}' | card_of; }
+fbc fbc1 >/dev/null   # a Claude session that is already open before Freebuff hands off
+CLAUDE_SESSION_ID=not-mine fbh --objective 'pick a colour' --next-action 'wait' --waiting-on 'choose colour FB-11' --decisions 'nespecificat' --deployed 'nespecificat' >"$TMP/fb1.out"
+grep -q '^Handoff saved: .*HANDOFF\.freebuff\.md' "$TMP/fb1.out"; no grep -q 'Claim check' "$TMP/fb1.out"
+F="$FB/.ai/state/HANDOFF.freebuff.md"
+grep -q '^- choose colour FB-11' "$F"; grep -q '^- Harness: freebuff' "$F"; grep -q '^- Session: `fb-[0-9]\{8\}-[0-9]\{6\}-[0-9a-f]\{6\}`' "$F"
+no grep -q 'not-mine' "$F"
+test -z "$(find "$AGENT_CONTEXT_STATE_DIR/repos" -path '*active/freebuff-*')"
+C="$(fbc fbc0)"; grep -q '^WAITING ON USER' <<<"$C"; grep -q '^- choose colour FB-11' <<<"$C"
+grep -q 'HANDOFF\.freebuff\.md' <<<"$C"
+# That older Claude session hands off later: Freebuff's item stays under ALSO.
+sleep 0.05; "$AC" handoff --repo "$FB" --harness claude --session-id fbc1 --waiting-on 'CLAUDE-ITEM' >/dev/null
+C="$(fbc fbc2)"; grep -q '^- CLAUDE-ITEM' <<<"$C"; grep -q '^- (freebuff) choose colour FB-11' <<<"$C"
+# Freebuff hands off after that: it leads, and never hides Claude's open item (it received no start card).
+sleep 0.05; fbh --waiting-on 'FB-12' >"$TMP/fb1.out"
+grep -q '^Replaced the previous freebuff handoff. .*FB-11' "$TMP/fb1.out"; grep -q '^Missing: --decisions, --deployed' "$TMP/fb1.out"
+C="$(fbc fbc3)"; grep -q '^- FB-12' <<<"$C"; grep -q '^- (claude) CLAUDE-ITEM' <<<"$C"; no grep -q 'FB-11' <<<"$C"
+# Also when the predecessor itself had handed off (card must follow the newer Freebuff file).
+sleep 0.05; "$AC" handoff --repo "$FB" --harness claude --session-id fbc3 --waiting-on 'CLAUDE-2' >/dev/null
+sleep 0.05; fbh --waiting-on 'FB-13' >/dev/null
+C="$(fbc fbc4)"; test "$(grep -A1 '^WAITING ON USER' <<<"$C" | tail -1)" = '- FB-13'; grep -q '^- (claude) CLAUDE-2' <<<"$C"
+# Existing rule, unchanged: a Claude session started after the Freebuff handoff saw it on its card, so its handoff hides it.
+sleep 1.1; fbc fbc5 >/dev/null; "$AC" handoff --repo "$FB" --harness claude --session-id fbc5 --waiting-on 'CLAUDE-3' >/dev/null
+C="$(fbc fbc6)"; grep -q '^- CLAUDE-3' <<<"$C"; no grep -q 'FB-13' <<<"$C"
+# YAML format is read back the same way.
+FBY="$TMP/fb-yaml"; mkrepo "$FBY"; "$AC" init --repo "$FBY" --project fby --format yaml >/dev/null
+"$AC" handoff --repo "$FBY" --harness freebuff --waiting-on 'YAML-ITEM' >/dev/null
+grep -q '^harness: freebuff' "$FBY/.ai/state/HANDOFF.freebuff.md"
+hk "$FBY" claude SessionStart y1 '{"source":"startup"}' | card_of | grep -q '^- YAML-ITEM'
+# Negative: not initialized / manifest of another repository => exit 4, nothing written.
+NI="$TMP/fb-noinit"; mkrepo "$NI"; rc=0; "$AC" handoff --repo "$NI" --harness freebuff --waiting-on x >/dev/null 2>&1 || rc=$?
+test "$rc" = 4; test ! -e "$NI/.ai"; test ! -e "$NI/.gitignore"
+mkdir -p "$NI/.ai"; cp "$FB/.ai/project-context.toml" "$NI/.ai/"; rc=0; "$AC" handoff --repo "$NI" --harness freebuff --waiting-on x >/dev/null 2>&1 || rc=$?
+test "$rc" = 4; test ! -e "$NI/.ai/state"
+# Negative: hooked agents still need their session state; unknown harness and `hook --harness freebuff` are refused.
+rc=0; "$AC" handoff --repo "$FBY" --harness codex >/dev/null 2>&1 || rc=$?; test "$rc" = 4
+no "$AC" handoff --repo "$FB" --harness freebuf >/dev/null 2>&1
+no "$AC" hook --harness freebuff </dev/null >/dev/null 2>&1
+# acknowledge accepts it; doctor reports the skill only when installed.
+"$AC" acknowledge --repo "$FB" --harness freebuff --status accepted >/dev/null
+no grep -q 'Freebuff configuration' <<<"$("$AC" doctor --repo "$FB")"
+hpass 'G1: --harness freebuff writes only HANDOFF.freebuff.md (generated id, no state); cards in both directions keep the other agent items; refused without a matching manifest'

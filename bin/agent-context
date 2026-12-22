@@ -12,7 +12,8 @@ MAX_CONTEXT=8000
 TURN_KEEP=3
 ARCHIVE_KEEP=5
 RECENT_ACTIVE=900  # sessions with an event this recent make `handoff` without a session id ambiguous
-AGENTS=('claude','codex')  # one durable handoff file per agent, so they never overwrite or wait for each other
+AGENTS=('claude','codex','freebuff')  # one durable handoff file per agent, so they never overwrite or wait for each other
+HOOKLESS=('freebuff',)  # agents without lifecycle hooks: handoff file only
 STATE_ENV='AGENT_CONTEXT_STATE_DIR'
 # Normal-runtime lifecycle events every session is expected to emit. PostToolUse
 # is included even though material_events only records material tool calls;
@@ -30,7 +31,7 @@ HOOK_EVENTS_BY_HARNESS={
 CONTINUITY='''<!-- AGENT-CONTEXT-CONTINUITY -->
 ## Agent continuity
 
-- Handoff: `.ai/state/HANDOFF.claude.md` / `HANDOFF.codex.md`, newest wins; manifest: `.ai/project-context.toml`. Identity is the root commit hash (`root_commits`), never a path.
+- Handoff: `.ai/state/HANDOFF.claude.md` / `HANDOFF.codex.md` / `HANDOFF.freebuff.md`, newest wins; manifest: `.ai/project-context.toml`. Identity is the root commit hash (`root_commits`), never a path.
 - At a session boundary write a handoff (`/handoff`) and start fresh instead of rediscovering the repo.
 - If the start card says no exact predecessor was found, do NOT search legacy handovers, logs or git history to rebuild it: report the miss, use `agent-context recover --list`, or ask for the workstream.
 <!-- /AGENT-CONTEXT-CONTINUITY -->'''
@@ -49,7 +50,8 @@ Status: bootstrap placeholder
 This is the canonical durable handoff for this repository.
 Rolling per-turn recovery state is stored outside Git by `agent-context`.
 
-`/handoff` (Claude Code) writes HANDOFF.claude.md and `$handoff` (Codex) writes HANDOFF.codex.md, next to this file.
+`/handoff` (Claude Code) writes HANDOFF.claude.md, `$handoff` (Codex) writes HANDOFF.codex.md and
+`/skill:handoff` (Freebuff) writes HANDOFF.freebuff.md, next to this file.
 '''
 
 CLAUDE_IMPORT='@AGENTS.md'
@@ -421,7 +423,7 @@ def cmd_init(a):
     if not manifest_file(root).exists():
         rcs=root_commits(root); atomic_text(manifest_file(root),manifest_text(project,detect_pointers(root),fmt=a.format,root_commits_=rcs,repo_name=root.name,commit=not a.no_commit_handoff))
     else: upgrade_manifest_identity(root)
-    if not (root/'.ai/PROJECT.md').exists(): atomic_text(root/'.ai/PROJECT.md',redact_text(f'# Agent Project Identity\n\n- Project: {project}\n- Identity: root commit hash(es) in `.ai/project-context.toml`\n- Context manifest: `.ai/project-context.toml`\n- Durable handoffs: `.ai/state/HANDOFF.claude.md`, `.ai/state/HANDOFF.codex.md`\n- Rolling recovery: `~/.local/state/agent-context/`\n'))
+    if not (root/'.ai/PROJECT.md').exists(): atomic_text(root/'.ai/PROJECT.md',redact_text(f'# Agent Project Identity\n\n- Project: {project}\n- Identity: root commit hash(es) in `.ai/project-context.toml`\n- Context manifest: `.ai/project-context.toml`\n- Durable handoffs: `.ai/state/HANDOFF.claude.md`, `.ai/state/HANDOFF.codex.md`, `.ai/state/HANDOFF.freebuff.md`\n- Rolling recovery: `~/.local/state/agent-context/`\n'))
     if not (root/'.ai/state/HANDOFF.md').exists(): atomic_text(root/'.ai/state/HANDOFF.md',HANDOFF_TEMPLATE)
     agents=root/'AGENTS.md'
     existing=agents.read_bytes() if agents.exists() else b''
@@ -941,9 +943,36 @@ def current_state(root,h=None,sid=None):
         recent=[x for x in c if epoch()-int(x[1].get('updated_epoch',0))<RECENT_ACTIVE]
         if len(recent)>1: return 'AMBIGUOUS',recent
     return c[0]
+def replaced_items(root,m,rel,sid,since,waiting):
+    # Open items of a same-agent handoff (other session, written after `since`) that the new one does not carry.
+    for f in read_handoffs(root,m):
+        if f['rel']==rel and f['session']!=sid and f['updated']>since:
+            return [x for x in specified(durable_fields(f['text'])['waiting_on']) if x not in waiting]
+    return []
+def cmd_handoff_hookless(a,root):
+    # Freebuff v0 has no hooks: no session id, no events. The handoff file is the only record, so nothing goes into
+    # active/; the card finds it by the date inside the file. `Session started` stays empty on purpose: this agent
+    # received no start card, so its handoff must never hide another agent's open items.
+    if not manifest_file(root).exists(): print('ERROR: agent-context is not initialized in this repository; run `agent-context init` first. Nothing was written.',file=sys.stderr); return 4
+    if not identity_ok(root): print('ERROR: .ai/project-context.toml belongs to another repository (root commit mismatch). Nothing was written.',file=sys.stderr); return 4
+    m=load_manifest(root); now=iso_ms()
+    sid=a.session_id or f"fb-{dt.datetime.now():%Y%m%d-%H%M%S}-{os.urandom(3).hex()}"
+    s={'project':m['project'],'repo_root':str(root),'harness':a.harness,'session_id':sid,'started_at':'','updated_at':now,'status':f'handoff:{a.mode}','git_current':git_snapshot(root)}
+    missing=[n for n,v in (('--waiting-on',a.waiting_on),('--decisions',a.decisions),('--deployed',a.deployed)) if v is None]
+    given=lambda v:'\n'.join(x for x in (v or []) if x.strip()!=UNSPEC) or None
+    s['handoff_fields']=handoff_fields(s,given(a.waiting_on),given(a.decisions),given(a.deployed),a.next_action)
+    # No claim check: without recorded tool events every claim would be flagged.
+    ht=handoff_text(s,a.mode,a.objective,a.next_action,a.note,fmt=m['format'])
+    rel=agent_rel(m['handoff'],a.harness); canonical=root/rel
+    lost=replaced_items(root,m,rel,sid,0.0,s['handoff_fields']['waiting_on'])
+    ensure_gitignore(root,m); atomic_text(canonical,ht); print(f'Handoff saved: {canonical}')
+    if lost: print(f"Replaced the previous {a.harness} handoff. Its waiting items, not in yours: {'; '.join(lost)}. If still open, run handoff again and include them.")
+    if missing: print(f"Missing: {', '.join(missing)}. If the conversation has these (e.g. something you wait for from the user), run handoff again with them; pass '{UNSPEC}' if there is nothing.")
+    return 0
 def cmd_handoff(a):
     root=git_root(a.repo or os.getcwd())
     if not root: print('ERROR: not inside a Git repository',file=sys.stderr); return 2
+    if a.harness in HOOKLESS: return cmd_handoff_hookless(a,root)
     sid=a.session_id or os.environ.get('CLAUDE_SESSION_ID') or os.environ.get('CODEX_THREAD_ID'); d,s=current_state(root,a.harness,sid)
     if d=='AMBIGUOUS':
         print('ERROR: multiple recent active sessions; specify --session-id or --harness.',file=sys.stderr)
@@ -963,10 +992,7 @@ def cmd_handoff(a):
     ht=handoff_text(s,a.mode,a.objective,a.next_action,a.note,fmt=load_manifest(root)['format']); save_state(d/'state.json',s); atomic_text(d/'handoff.md',ht); journal_step(d,'session_write')
     m=load_manifest(root); rel=agent_rel(m['handoff'],s.get('harness','unknown')); canonical=root/rel
     # Two windows of the same agent: tell the later one what it is about to replace without having seen it.
-    lost=[]
-    for f in read_handoffs(root,m):
-        if f['rel']==rel and f['session']!=s.get('session_id') and f['updated']>stamp(s.get('started_at','')):
-            lost=[x for x in specified(durable_fields(f['text'])['waiting_on']) if x not in s['handoff_fields']['waiting_on']]
+    lost=replaced_items(root,m,rel,s.get('session_id'),stamp(s.get('started_at','')),s['handoff_fields']['waiting_on'])
     ensure_gitignore(root,m)
     atomic_text(canonical,ht); s['handoff_promoted']=True; save_state(d/'state.json',s); journal_step(d,'canonical_promote'); print(f'Handoff saved: {canonical}')
     if lost: print(f"Replaced a handoff written by another session after this one started. Its waiting items, not in yours: {'; '.join(lost)}. If still open, run handoff again and include them.")
@@ -1195,6 +1221,8 @@ def cmd_doctor(a):
             elif is_closed: print(f'  INFO partial lifecycle observed ({src}): {", ".join(observed) or "(none)"}; missing: {", ".join(missing)}')
             else: print(f'  INFO latest active evidence, partial lifecycle ({src}): {", ".join(observed) or "(none)"}; missing: {", ".join(missing)} (no closed session with hook_events_seen)')
         print()
+    skill=Path.home()/'.agents/skills/handoff/SKILL.md'
+    if skill.exists(): print(f'Freebuff configuration\n  INFO handoff skill installed: {skill}\n  INFO no hooks by design: no start card, no event journal; `recover` and the skill are manual\n')
     return bad
 
 def parser():
@@ -1202,13 +1230,13 @@ def parser():
     x=sp.add_parser('init'); x.add_argument('--repo'); x.add_argument('--project'); x.add_argument('--format',choices=['md','yaml']); x.add_argument('--no-commit-handoff',action='store_true',help='write commit = false (HANDOFF.md ignored by git)'); x.set_defaults(func=cmd_init)
     x=sp.add_parser('set-default-format'); x.add_argument('--format',required=True,choices=['md','yaml']); x.set_defaults(func=cmd_set_default_format)
     x=sp.add_parser('hook'); x.add_argument('--harness',required=True,choices=['claude','codex']); x.set_defaults(func=cmd_hook)
-    x=sp.add_parser('handoff'); x.add_argument('--repo'); x.add_argument('--harness',choices=['claude','codex']); x.add_argument('--session-id'); x.add_argument('--mode',choices=['checkpoint','rotate','final'],default='rotate'); x.add_argument('--objective'); x.add_argument('--next-action'); x.add_argument('--note'); x.add_argument('--waiting-on',action='append',help='what the agent waits for from the user; repeat or use newlines (max 3 lines kept)'); x.add_argument('--decisions',action='append',help='decision taken; repeat or use newlines (last 5, one line each)'); x.add_argument('--deployed',action='append',help='deploy/rollback state; repeat or use newlines (max 2 lines kept)'); x.add_argument('--force-promote',action='store_true',help=argparse.SUPPRESS); x.set_defaults(func=cmd_handoff)  # --force-promote: kept for old callers, nothing blocks
+    x=sp.add_parser('handoff'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--session-id'); x.add_argument('--mode',choices=['checkpoint','rotate','final'],default='rotate'); x.add_argument('--objective'); x.add_argument('--next-action'); x.add_argument('--note'); x.add_argument('--waiting-on',action='append',help='what the agent waits for from the user; repeat or use newlines (max 3 lines kept)'); x.add_argument('--decisions',action='append',help='decision taken; repeat or use newlines (last 5, one line each)'); x.add_argument('--deployed',action='append',help='deploy/rollback state; repeat or use newlines (max 2 lines kept)'); x.add_argument('--force-promote',action='store_true',help=argparse.SUPPRESS); x.set_defaults(func=cmd_handoff)  # --force-promote: kept for old callers, nothing blocks
     x=sp.add_parser('dump',help='switch on/off, show, clear the opt-in raw payload dump'); g=x.add_mutually_exclusive_group(required=True); g.add_argument('--show',action='store_true'); g.add_argument('--clear',action='store_true'); g.add_argument('--on',action='store_true'); g.add_argument('--off',action='store_true'); x.set_defaults(func=cmd_dump)
     x=sp.add_parser('recover'); x.add_argument('--repo'); x.add_argument('--list',action='store_true'); x.add_argument('--session'); x.set_defaults(func=cmd_recover)
     x=sp.add_parser('install-hooks'); x.add_argument('--harness',choices=['claude','codex','all'],default='all'); x.add_argument('--dry-run',action='store_true'); x.set_defaults(func=cmd_install_hooks)
     x=sp.add_parser('uninstall-hooks'); x.add_argument('--harness',choices=['claude','codex','all'],default='all'); x.add_argument('--dry-run',action='store_true'); x.set_defaults(func=cmd_uninstall_hooks)
     x=sp.add_parser('doctor'); x.add_argument('--repo'); x.add_argument('--all-projects',action='store_true'); x.set_defaults(func=cmd_doctor)
-    x=sp.add_parser('acknowledge'); x.add_argument('--repo'); x.add_argument('--harness',choices=['claude','codex']); x.add_argument('--session-id'); x.add_argument('--status',required=True,choices=['accepted','rejected','needs-clarification']); x.add_argument('--note'); x.set_defaults(func=cmd_acknowledge)
+    x=sp.add_parser('acknowledge'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--session-id'); x.add_argument('--status',required=True,choices=['accepted','rejected','needs-clarification']); x.add_argument('--note'); x.set_defaults(func=cmd_acknowledge)
     return p
 if __name__=='__main__':
     a=parser().parse_args()
