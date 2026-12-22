@@ -84,3 +84,25 @@ rc=0; inst --freebuff --uninstall --purge-state >/dev/null 2>&1 || rc=$?; test "
 mkdir -p "$IH/.local/bin"; install -m 0755 "$AC" "$IH/.local/bin/agent-context"
 no grep -q '^WARNING' <<<"$(inst --freebuff)"
 hpass 'G3: install.sh --freebuff adds only the skill (dry-run, backup, idempotent, uninstall); hooks.json and mcp.json unchanged; warns about an old binary'
+
+# ---- G4: `recover` prints the SessionStart card; Freebuff sees a Claude handoff through it ----
+RC="$TMP/fb-rec"; mkrepo "$RC"; "$AC" init --repo "$RC" --project fbrec >/dev/null
+"$AC" handoff --repo "$RC" --harness freebuff --waiting-on 'choose colour FB-11' >/dev/null
+# Freebuff only, no hook ever ran: items are there, and recover writes nothing.
+B="$(find "$AGENT_CONTEXT_STATE_DIR" "$RC" -type f -exec md5sum {} + | sort -k2)"
+R="$("$AC" recover --repo "$RC" --harness freebuff)"
+grep -q '^PROJECT RECOVERY CONTEXT' <<<"$R"; grep -q '^- choose colour FB-11' <<<"$R"
+test "$(find "$AGENT_CONTEXT_STATE_DIR" "$RC" -type f -exec md5sum {} + | sort -k2)" = "$B"
+test "$("$AC" recover --repo "$RC")" = "$R"
+# Reverse direction: a newer Claude handoff leads the card Freebuff reads.
+hk "$RC" claude SessionStart r1 '{"source":"startup"}' >/dev/null; hk "$RC" claude UserPromptSubmit r1 '{"prompt":"claude work"}' >/dev/null
+sleep 0.05; "$AC" handoff --repo "$RC" --harness claude --session-id r1 --waiting-on 'CLAUDE-NEW' >/dev/null
+R="$("$AC" recover --repo "$RC" --harness freebuff)"; grep -q '^- CLAUDE-NEW' <<<"$R"; no grep -q 'FB-11' <<<"$(grep '^WAITING' -A1 <<<"$R")"
+# Same text as the card a new Claude session gets (apart from the session counters, which its own start changes).
+C="$(hk "$RC" claude SessionStart r2 '{"source":"startup"}' | card_of)"
+R="$(CLAUDE_SESSION_ID=r2 "$AC" recover --repo "$RC")"; test "$R" = "$C"
+test "${#R}" -le 8000
+# --session still prints that session in full; an uninitialized repo gets no card.
+grep -q '^# Session Handoff' <<<"$("$AC" recover --repo "$RC" --session r1)"
+no grep -q 'PROJECT RECOVERY CONTEXT' <<<"$("$AC" recover --repo "$TMP/fb-noinit")"
+hpass 'G4: recover prints the SessionStart card (same text), works without any hook, writes nothing; --session keeps the full view'

@@ -1057,6 +1057,11 @@ def cmd_recover(a):
     if a.list:
         print('ACTIVE'); [print(f"{s.get('session_id')} | {s.get('harness')} | {s.get('updated_at')} | {s.get('status')}") for _,s in aa[:5]]
         print('ARCHIVED RECOVERABLE'); [print(f"{s.get('session_id')} | {s.get('harness')} | {s.get('updated_at')} | score={s.get('material_score','?')}") for _,s in ar[:5]]; return 0
+    # Without --session: the same card as at SessionStart (same format and limits). It also reads the handoff files,
+    # so it works where no hook ever ran (Freebuff, a fresh clone). --session <id> prints that session in full.
+    if not a.session and manifest_file(root).exists() and identity_ok(root):
+        sid=None if a.harness in HOOKLESS else os.environ.get('CLAUDE_SESSION_ID') or os.environ.get('CODEX_THREAD_ID')
+        print(context_card(root,a.harness or 'claude',{'session_id':sid})); return 0
     cand=aa+ar; cand=[x for x in cand if x[1].get('session_id')==a.session] if a.session else cand
     # A resumed session has a new, empty state next to its archived one: show the one with content that worked last.
     cand=sorted(cand,key=lambda x:(is_recoverable(x[1]),last_activity(x[1])),reverse=True)
@@ -1232,7 +1237,7 @@ def parser():
     x=sp.add_parser('hook'); x.add_argument('--harness',required=True,choices=['claude','codex']); x.set_defaults(func=cmd_hook)
     x=sp.add_parser('handoff'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--session-id'); x.add_argument('--mode',choices=['checkpoint','rotate','final'],default='rotate'); x.add_argument('--objective'); x.add_argument('--next-action'); x.add_argument('--note'); x.add_argument('--waiting-on',action='append',help='what the agent waits for from the user; repeat or use newlines (max 3 lines kept)'); x.add_argument('--decisions',action='append',help='decision taken; repeat or use newlines (last 5, one line each)'); x.add_argument('--deployed',action='append',help='deploy/rollback state; repeat or use newlines (max 2 lines kept)'); x.add_argument('--force-promote',action='store_true',help=argparse.SUPPRESS); x.set_defaults(func=cmd_handoff)  # --force-promote: kept for old callers, nothing blocks
     x=sp.add_parser('dump',help='switch on/off, show, clear the opt-in raw payload dump'); g=x.add_mutually_exclusive_group(required=True); g.add_argument('--show',action='store_true'); g.add_argument('--clear',action='store_true'); g.add_argument('--on',action='store_true'); g.add_argument('--off',action='store_true'); x.set_defaults(func=cmd_dump)
-    x=sp.add_parser('recover'); x.add_argument('--repo'); x.add_argument('--list',action='store_true'); x.add_argument('--session'); x.set_defaults(func=cmd_recover)
+    x=sp.add_parser('recover'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--list',action='store_true'); x.add_argument('--session'); x.set_defaults(func=cmd_recover)
     x=sp.add_parser('install-hooks'); x.add_argument('--harness',choices=['claude','codex','all'],default='all'); x.add_argument('--dry-run',action='store_true'); x.set_defaults(func=cmd_install_hooks)
     x=sp.add_parser('uninstall-hooks'); x.add_argument('--harness',choices=['claude','codex','all'],default='all'); x.add_argument('--dry-run',action='store_true'); x.set_defaults(func=cmd_uninstall_hooks)
     x=sp.add_parser('doctor'); x.add_argument('--repo'); x.add_argument('--all-projects',action='store_true'); x.set_defaults(func=cmd_doctor)
