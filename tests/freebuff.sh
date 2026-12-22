@@ -46,3 +46,14 @@ no "$AC" hook --harness freebuff </dev/null >/dev/null 2>&1
 "$AC" acknowledge --repo "$FB" --harness freebuff --status accepted >/dev/null
 no grep -q 'Freebuff configuration' <<<"$("$AC" doctor --repo "$FB")"
 hpass 'G1: --harness freebuff writes only HANDOFF.freebuff.md (generated id, no state); cards in both directions keep the other agent items; refused without a matching manifest'
+
+# ---- G2: the Freebuff skill keeps the same guard rails as the Claude/Codex ones ----
+SK="$ROOT_DIR/skills/freebuff-handoff/SKILL.md"
+test "$(head -1 "$SK")" = '---'; grep -qx 'name: handoff' "$SK"; grep -q '^description: .\{20,\}' "$SK"
+for k in 'agent-context recover --harness freebuff' 'agent-context handoff --harness freebuff --mode rotate' '--objective' '--next-action' '--waiting-on' '--decisions' '--deployed' '`Missing:`' '`Handoff saved:`' 'Example. The user said:'; do grep -qF -- "$k" "$SK" || { echo "freebuff skill lacks: $k"; exit 1; }; done
+no grep -qE -- '--harness (claude|codex)' "$SK"
+# The worked example must be accepted by the CLI exactly as written, with no Missing line.
+EX="$(sed -n 's/^ *Correct flags: `\(.*\)`$/\1/p' "$SK")"; test -n "$EX"
+eval "\"\$AC\" handoff --repo \"\$FB\" --harness freebuff $EX" > "$TMP/fb2.out"; no grep -q '^Missing:' "$TMP/fb2.out"
+grep -q '^- the server name' "$F"; grep -q '^- the budget' "$F"
+hpass 'G2: Freebuff skill has the five flags, the worked example (accepted by the CLI) and the Missing: step, and never names another harness'
