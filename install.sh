@@ -16,6 +16,7 @@ for arg in "$@"; do
     --claude) HARNESS="claude" ;;
     --codex) HARNESS="codex" ;;
     --both) HARNESS="both" ;;
+    --freebuff) HARNESS="freebuff" ;;
     --yaml) FORMAT="yaml" ;;
     --md) FORMAT="md" ;;
     --dry-run) DRY=1 ;;
@@ -25,10 +26,15 @@ for arg in "$@"; do
       cat <<'USAGE'
 Usage: install.sh [--claude|--codex|--both] [--md|--yaml] [--dry-run]
        install.sh --uninstall [--claude|--codex|--both] [--purge-state] [--dry-run]
+       install.sh --freebuff [--uninstall] [--dry-run]
 
   --claude   install the Claude Code integration only (skill + hooks)
   --codex    install the Codex integration only (skill + hooks)
   --both     install both (default)
+  --freebuff copy (or with --uninstall remove) ONLY the Freebuff skill, to
+             ~/.agents/skills/handoff/SKILL.md. No hooks, no binary, no config:
+             hooks.json and mcp.json are never read or written. The agent-context
+             binary must already be installed from this version (--claude/--codex/--both).
 
   --md       new projects default to Markdown handoffs/checkpoints (default)
   --yaml     new projects default to YAML handoffs/checkpoints
@@ -60,6 +66,8 @@ done
 want_claude() { [ "$HARNESS" = "claude" ] || [ "$HARNESS" = "both" ]; }
 want_codex() { [ "$HARNESS" = "codex" ] || [ "$HARNESS" = "both" ]; }
 HOOK_H="$HARNESS"; [ "$HARNESS" = "both" ] && HOOK_H="all"
+FB_DIR="$HOME/.agents/skills/handoff"
+FB_SRC="$SRC_DIR/skills/freebuff-handoff/SKILL.md"
 
 install_skill() { # install_skill <src> <dest-dir>
   local dest="$2/SKILL.md"
@@ -74,6 +82,25 @@ remove_skill() { # remove_skill <src> <dest-dir>: only if it is still our unmodi
   if cmp -s "$1" "$dest"; then rm -f "$dest"; rmdir "$2" 2>/dev/null || true; echo "Removed $dest"
   else echo "Left $dest in place (modified since install)"; fi
 }
+
+if [ "$HARNESS" = "freebuff" ]; then
+  [ "$PURGE" = "0" ] || { echo "--purge-state does not apply to --freebuff" >&2; exit 2; }
+  if [ "$UNINSTALL" = "1" ]; then
+    if [ "$DRY" = "1" ]; then echo "Would remove (if unmodified): $FB_DIR/SKILL.md"; else remove_skill "$FB_SRC" "$FB_DIR"; fi
+    exit 0
+  fi
+  if [ "$DRY" = "1" ]; then
+    echo "DRY RUN — nothing will be changed. install.sh would:"
+    if [ ! -e "$FB_DIR/SKILL.md" ]; then echo "  write   $FB_DIR/SKILL.md  (new file)"
+    elif cmp -s "$FB_SRC" "$FB_DIR/SKILL.md"; then echo "  nothing: $FB_DIR/SKILL.md is already up to date"
+    else echo "  write   $FB_DIR/SKILL.md  (existing file backed up to SKILL.md.backup-<ts>)"; fi
+  else
+    install_skill "$FB_SRC" "$FB_DIR"
+    echo "Installed the Freebuff skill: $FB_DIR/SKILL.md (nothing else was changed)"
+  fi
+  "$TARGET" handoff --help 2>/dev/null | grep -q freebuff || echo "WARNING: $TARGET is missing or too old for --harness freebuff; the skill will not work until it is updated."
+  exit 0
+fi
 
 if [ "$UNINSTALL" = "1" ]; then
   EXTRA=""; [ "$DRY" = "1" ] && EXTRA="--dry-run"

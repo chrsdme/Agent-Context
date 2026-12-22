@@ -48,7 +48,7 @@ face (`agent-context recover --list` poate fi rulat de oriunde).
   depozit; restul se șterge automat.
 - Transcrierea completă a agentului este doar referită prin cale, niciodată încărcată automat.
 - Handoff durabil doar la cerere: nimic nu se scrie acolo fără `agent-context handoff`. Fiecare agent
-  are fișierul lui, `HANDOFF.claude.md` / `HANDOFF.codex.md`, scris imediat, așa că agenții nu se
+  are fișierul lui, `HANDOFF.claude.md` / `HANDOFF.codex.md` / `HANDOFF.freebuff.md`, scris imediat, așa că agenții nu se
   blochează și nu se suprascriu. Cardul de pornire urmează cel mai nou fișier (după data din el) și
   listează punctele *Waiting on user* deschise ale celuilalt agent, până când o sesiune pornită după
   ele își face handoff-ul. La două ferestre ale aceluiași agent, câștigă ultima scriere și primește
@@ -61,9 +61,10 @@ face (`agent-context recover --list` poate fi rulat de oriunde).
 agent-context init
 agent-context doctor
 agent-context doctor --all-projects
+agent-context recover                  # același card pe care îl primește o sesiune nouă
 agent-context recover --list
-agent-context recover --session <id>
-agent-context handoff --harness claude|codex --mode rotate --objective ... --next-action ... \
+agent-context recover --session <id>   # o sesiune, complet
+agent-context handoff --harness claude|codex|freebuff --mode rotate --objective ... --next-action ... \
     [--waiting-on ...] [--decisions ...] [--deployed ...]     # ultimele trei se pot repeta
 agent-context dump --on|--off|--show|--clear
 agent-context init --no-commit-handoff
@@ -76,6 +77,8 @@ agent-context set-default-format --format md|yaml
 Handoff explicit în Claude Code: `/handoff`
 
 Handoff explicit în Codex: `$handoff`
+
+Handoff explicit în Freebuff: `/handoff`
 
 Câmpurile de handoff le completează agentul; nu vin din git și nici de la un model din
 `agent-context`. Skill-urile `handoff` îi dau agentului un șablon cu toate cele cinci flag-uri; dacă
@@ -114,6 +117,53 @@ hook-urile agent-context, skill-ul (doar dacă nu l-ai modificat) și programul;
 de setări, copiază înapoi `*.agent-context-backup-<ts>`.
 
 În Codex, hook-urile trebuie verificate și aprobate din `/hooks` înainte să ruleze.
+
+## Freebuff (fără hook-uri)
+
+```bash
+./install.sh --claude        # sau --codex / --both: instalează binarul agent-context din această versiune
+./install.sh --freebuff      # copiază doar skill-ul în ~/.agents/skills/handoff/SKILL.md
+```
+
+`--freebuff` nu scrie altceva: `~/.agents/hooks.json` și fișierele `mcp.json` nu sunt nici citite,
+nici scrise.
+
+Apoi, în Freebuff Desktop, folosește **Install skill** și dă calea `~/.agents/skills/handoff/SKILL.md`:
+pe 0.0.212 skill-ul nu a apărut în listă până la acest pas. Repetă-l după actualizarea skill-ului (nu
+s-a verificat dacă Freebuff păstrează o copie proprie).
+
+Avertizează dacă binarul instalat este prea vechi pentru `--harness freebuff`. Se scoate
+cu `./install.sh --freebuff --uninstall`.
+
+**Ce merge**
+
+- `/handoff` scrie `.ai/state/HANDOFF.freebuff.md` (id de sesiune generat local). Proiectul
+  trebuie să fi fost pregătit cu `agent-context init`.
+- `agent-context recover` afișează același card pe care Claude Code și Codex îl primesc la pornire,
+  inclusiv punctele lor *Waiting on user* deschise. Skill-ul îl rulează o dată pe chat; poți să-i
+  ceri și tu agentului.
+- Claude Code și Codex văd handoff-ul Freebuff pe cardul de pornire. Ca între ei doi, o sesiune
+  pornită după el care își face apoi handoff-ul este considerată că l-a văzut: să includă ce a rămas
+  deschis.
+
+**Ce NU merge**
+
+- Niciun card automat la începutul unui chat.
+- Nicio salvare sau arhivare la `/clear`, chat nou sau crash: ce n-ai trecut în handoff se pierde.
+- Fără jurnal de evenimente, deci fără verificarea afirmațiilor, fără *Last request* / *Last reply*
+  și nimic în `recover --list`.
+- Al doilea handoff Freebuff îl înlocuiește pe primul și listează punctele de așteptare scoase.
+
+**De ce nu instalăm hook-uri.** Măsurat pe Freebuff Desktop 0.0.212 (Linux): hook-urile se citesc din
+`~/.agents/hooks.json`, global pentru toate proiectele; rulează doar `PreToolUse` și `PostToolUse`
+(fără evenimente de pornire, oprire sau prompt); payload-ul nu are `session_id` și nici
+`transcript_path`; iar codul de ieșire 2 la `PreToolUse` blochează tool-ul. Ar fi puțin de
+înregistrat, iar un hook greșit ar bloca Freebuff peste tot.
+
+**Numele skill-ului.** Freebuff citește și `~/.claude/skills`, unde skill-ul pentru Claude Code se
+numește tot `handoff`. În sursa SDK-ului Codebuff, `~/.agents/skills` are prioritate față de
+`~/.claude/skills`, iar un skill de proiect are prioritate față de ambele; nu s-a verificat în
+Freebuff Desktop. O rulare corectă se termină cu `HANDOFF.freebuff.md`.
 
 ## Pregătirea unui proiect
 

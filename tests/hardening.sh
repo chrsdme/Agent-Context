@@ -341,7 +341,7 @@ grep -q '^- Repository: `pathrepo`' "$PA/.ai/state/HANDOFF.claude.md"; grep -q '
 ! grep -q 'Full source session' "$PA/.ai/state/HANDOFF.claude.md"
 # Negative control: the local state (not committed) does keep the transcript path, and `recover` still prints it locally.
 grep -rqF "$FAKEHOME/.claude/projects/x/pa1.jsonl" "$AGENT_CONTEXT_STATE_DIR"
-( cd "$PA" && "$AC" recover ) | grep -qF "$FAKEHOME/.claude/projects/x/pa1.jsonl"
+( cd "$PA" && "$AC" recover --session pa1 ) | grep -qF "$FAKEHOME/.claude/projects/x/pa1.jsonl"
 # Negative control: the scrub is what removes them (raw text would match).
 python3 - "$AC" "$PA" "$HOSTN" <<'PY'
 import importlib.machinery,importlib.util,sys
