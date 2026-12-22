@@ -106,3 +106,19 @@ test "${#R}" -le 8000
 grep -q '^# Session Handoff' <<<"$("$AC" recover --repo "$RC" --session r1)"
 no grep -q 'PROJECT RECOVERY CONTEXT' <<<"$("$AC" recover --repo "$TMP/fb-noinit")"
 hpass 'G4: recover prints the SessionStart card (same text), works without any hook, writes nothing; --session keeps the full view'
+
+# ---- G5: HANDOFF.freebuff.md follows the same .gitignore rules as the other two ----
+FILES='.ai/state/HANDOFF.claude.md .ai/state/HANDOFF.codex.md .ai/state/HANDOFF.freebuff.md'
+ig() { git -C "$1" check-ignore --no-index -q "$2"; }
+GC="$TMP/fb-gi-commit"; mkrepo "$GC"; "$AC" init --repo "$GC" --project gc >/dev/null
+GN="$TMP/fb-gi-local"; mkrepo "$GN"; "$AC" init --repo "$GN" --project gn --no-commit-handoff >/dev/null
+for f in $FILES; do no ig "$GC" "$f"; ig "$GN" "$f"; done
+# A project initialized before Freebuff support: no doctor noise, and the first Freebuff handoff adds the negation.
+sed -i '/HANDOFF\.freebuff\.md/d' "$GC/.gitignore"; ig "$GC" .ai/state/HANDOFF.freebuff.md
+no grep -q 'WARN commit = true' <<<"$("$AC" doctor --repo "$GC")"
+"$AC" handoff --repo "$GC" --harness freebuff --waiting-on x >/dev/null
+for f in $FILES; do no ig "$GC" "$f"; done
+sed -i '/HANDOFF\.freebuff\.md/d' "$GC/.gitignore"
+grep -q 'WARN commit = true but .ai/state/HANDOFF.freebuff.md is ignored' <<<"$("$AC" doctor --repo "$GC")"
+"$AC" handoff --repo "$GN" --harness freebuff --waiting-on x >/dev/null; for f in $FILES; do ig "$GN" "$f"; done
+hpass 'G5: check-ignore on the three handoff files in both modes; old .gitignore is completed by the first Freebuff handoff'

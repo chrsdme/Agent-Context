@@ -1154,7 +1154,7 @@ def cmd_doctor(a):
                 tracked=run(['git','-C',str(root),'ls-files','--error-unmatch',rel],timeout=3)[0]==0
                 ignored=run(['git','-C',str(root),'check-ignore','--no-index','-q',rel],timeout=3)[0]==0
                 if not m['commit'] and tracked: print(f"  WARN commit = false but {rel} is tracked by git (git rm --cached it)")
-                if m['commit'] and ignored: print(f"  WARN commit = true but {rel} is ignored by .gitignore (handoff will not travel with git; re-run `agent-context init`)")
+                if m['commit'] and ignored and (rel!=agent_rel(m['handoff'],'freebuff') or (root/rel).exists()): print(f"  WARN commit = true but {rel} is ignored by .gitignore (handoff will not travel with git; re-run `agent-context init`)")
         for rel in dict.fromkeys([*handoff_rels(m),'.ai/PROJECT.md','.ai/project-context.toml','AGENTS.md','CLAUDE.md']):
             try: txt=(root/rel).read_text(encoding='utf-8',errors='replace')
             except Exception: continue
