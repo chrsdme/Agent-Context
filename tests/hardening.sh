@@ -368,7 +368,6 @@ dumprun hk "$DR" claude SessionStart d0 '{"source":"startup"}' >/dev/null
 dumprun hk "$DR" claude UserPromptSubmit d0 '{"prompt":"DUMP-OFF-PROMPT"}' >/dev/null
 AGENT_CONTEXT_DUMP=0 dumprun hk "$DR" claude UserPromptSubmit d0 '{"prompt":"DUMP-ZERO-PROMPT"}' >/dev/null
 test ! -e "$DS/payload-dump.jsonl"
-assert_no_match -rq 'DUMP-OFF-PROMPT' "$DS/payload-dump.jsonl" 2>/dev/null
 # Positive: with the variable, each event is recorded raw, with ms timestamp and event name, 0600, in state (not in the project).
 export AGENT_CONTEXT_DUMP=1
 dumprun hk "$DR" claude SessionStart d1 '{"source":"startup","transcript_path":"/x/y.jsonl"}' >/dev/null
@@ -388,7 +387,7 @@ dumprun "$AC" dump --show 2>/dev/null | grep -q 'DUMP-ON-PROMPT'
 dumprun "$AC" dump --show 2>&1 >/dev/null | grep -qi 'prompts'                 # warning on stderr
 dumprun "$AC" dump --clear >/dev/null; test ! -e "$DS/payload-dump.jsonl"
 test -z "$(dumprun "$AC" dump --show 2>/dev/null)"
-! dumprun "$AC" dump >/dev/null 2>&1                                              # one of --show/--clear is required
+assert_rc 2 dumprun "$AC" dump >/dev/null 2>&1                                    # one of --show/--clear is required
 # Cap: only the newest 200 events survive rotation (driven in-process: 230 hook spawns would only be slow).
 python3 - "$AC" "$DS" <<'PY'
 import importlib.machinery,importlib.util,os,sys,json
@@ -607,7 +606,7 @@ grep -q '^Handoff saved: .*HANDOFF.codex.md' <<<"$(f2h codex f2b F2-CODEX WAIT-C
 grep -q '^Handoff saved: .*HANDOFF.claude.md' <<<"$(f2h claude f2a F2-CLAUDE WAIT-CLAUDE)"
 grep -q F2-CODEX "$H2/HANDOFF.codex.md"; grep -q F2-CLAUDE "$H2/HANDOFF.claude.md"
 assert_no_match -q F2-CODEX "$H2/HANDOFF.claude.md"; grep -q 'bootstrap placeholder' "$H2/HANDOFF.md"
-! git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
+assert_rc 1 git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
 f2end claude f2a; f2end codex f2b
 # newest by the date inside the file wins, even when the older file has the newer mtime.
 touch "$H2/HANDOFF.codex.md"
@@ -631,7 +630,7 @@ C="$(f2start claude f2w)"; grep -qF 'Handoff: .ai/state/HANDOFF.codex.md' <<<"$C
 sed -i '/HANDOFF\.\(claude\|codex\)/d' "$F2/.gitignore"
 grep -q 'WARN commit = true but .ai/state/HANDOFF.claude.md is ignored' <<<"$("$AC" doctor --repo "$F2" || true)"
 f2h claude f2w F2-FIX WAIT-FIX >/dev/null
-! git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
+assert_rc 1 git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
 hpass 'F2: one handoff file per agent, no blocking; newest by content wins; other agent open items shown until superseded; same-agent replace is reported; .gitignore self-repairs'
 
 # ---- F2b: session start and handoff inside the same second, both orders, plus states saved at whole seconds ----
