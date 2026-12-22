@@ -17,7 +17,7 @@ test "$(hk "$NOINIT" claude SessionStart n1 '{"source":"startup"}')" = '{}'
 test "$(hk "$NOINIT" claude UserPromptSubmit n1 '{"prompt":"secret-ish prompt NOINIT"}')" = '{}'
 test "$(hk "$NOINIT" claude Stop n1 '{"last_assistant_message":"answer NOINIT"}')" = '{}'
 test "$(find "$AGENT_CONTEXT_STATE_DIR" -type f 2>/dev/null | sort | md5sum)" = "$HSTATE_BEFORE"
-! grep -rq 'NOINIT' "$AGENT_CONTEXT_STATE_DIR"
+assert_no_match -rq 'NOINIT' "$AGENT_CONTEXT_STATE_DIR"
 test ! -e "$NOINIT/.ai"
 # Negative control: after init the same repo gets a card and state.
 "$AC" init --repo "$NOINIT" --project noinit-now >/dev/null
@@ -31,8 +31,8 @@ IDR="$TMP/idrepo"; mkrepo "$IDR"
 "$AC" init --repo "$IDR" --project idproj >/dev/null
 ROOT_H="$(git -C "$IDR" rev-list --max-parents=0 HEAD)"
 grep -q "^root_commits = \[\"$ROOT_H\"\]" "$IDR/.ai/project-context.toml"
-! grep -qF "$IDR" "$IDR/AGENTS.md"
-! grep -qF "$IDR" "$IDR/.ai/PROJECT.md"
+assert_no_match -qF "$IDR" "$IDR/AGENTS.md"
+assert_no_match -qF "$IDR" "$IDR/.ai/PROJECT.md"
 grep -q 'root commit hash' "$IDR/AGENTS.md"
 # re-init is idempotent: still exactly one root_commits line.
 "$AC" init --repo "$IDR" --project idproj >/dev/null
@@ -50,7 +50,7 @@ OTHER="$TMP/idother"; mkrepo "$OTHER"; printf 'zz\n' > "$OTHER/zz"; git -C "$OTH
 mkdir -p "$OTHER/.ai"; cp "$IDR/.ai/project-context.toml" "$OTHER/.ai/"
 test "$(hk "$OTHER" claude SessionStart ot1 '{"source":"startup"}')" = '{}'
 test "$(hk "$OTHER" claude UserPromptSubmit ot1 '{"prompt":"MISMATCH-PROMPT"}')" = '{}'
-! grep -rq 'MISMATCH-PROMPT' "$AGENT_CONTEXT_STATE_DIR"
+assert_no_match -rq 'MISMATCH-PROMPT' "$AGENT_CONTEXT_STATE_DIR"
 # Repo without any commit: name fallback. Same name works; copied manifest into a differently-named repo is a no-op.
 NC="$TMP/nocommit"; mkdir -p "$NC"; git -C "$NC" init -q
 "$AC" init --repo "$NC" --project nc >/dev/null
@@ -75,9 +75,9 @@ FOREIGN="$(git -C "$OTHER" rev-parse HEAD)"
 card() { printf '# Session Handoff\n\n- HEAD: `%s`\n\n## Objective\n\nobjective\n\n## Next action\n\nKINMARK next\n' "$1" > "$KR/.ai/state/HANDOFF.md"; hk "$KR" claude SessionStart "k$2" '{"source":"startup"}' | jq -r '.hookSpecificOutput.additionalContext'; }
 card "$PARENT" 1 | grep -q 'KINMARK'
 card "$(git -C "$KR" rev-parse HEAD)" 2 | grep -q 'KINMARK'
-! card "$DIV" 3 | grep -q 'KINMARK'
+card "$DIV" 3 | assert_no_match -q 'KINMARK'
 card "$DIV" 4 | grep -q 'not on this branch'
-! card "$FOREIGN" 5 | grep -q 'KINMARK'
+card "$FOREIGN" 5 | assert_no_match -q 'KINMARK'
 hpass 'identity: root-commit hash in manifest, no absolute path in AGENTS.md/PROJECT.md, worktree+clone match, unrelated repo and renamed no-commit repo are no-ops, legacy manifest accepted + upgraded, branch-kinship gates the handoff excerpt'
 
 # ---- P1.3 stale active session (>24h, one turn, score<2) is archived, not deleted ----
@@ -104,7 +104,7 @@ hpass 'stale >24h one-turn session is archived (prompt + reply recoverable); emp
 GI="$TMP/gi"; mkrepo "$GI"; GIOUT="$("$AC" init --repo "$GI" --project gi)"
 grep -q '^commit = true' "$GI/.ai/project-context.toml"
 grep -qx '\.ai/state/\*' "$GI/.gitignore"
-! grep -q '^\.ai/state/HANDOFF.md' "$GI/.gitignore"
+assert_no_match -q '^\.ai/state/HANDOFF.md' "$GI/.gitignore"
 git -C "$GI" check-ignore -q .ai/state/HANDOFF.md && exit 1   # handoff must NOT be ignored
 git -C "$GI" check-ignore -q .ai/state/scratch.tmp           # other state files are ignored
 grep -q 'HANDOFF\*.md vor fi urmărite de git' <<<"$GIOUT"
@@ -132,7 +132,7 @@ GD="$TMP/gd"; mkrepo "$GD"; "$AC" init --repo "$GD" --project gd >/dev/null
 printf '# Session Handoff\n\n- note: db password=hunter2hunter2\n' > "$GD/.ai/state/HANDOFF.md"
 D1="$("$AC" doctor --repo "$GD" || true)"; grep -q 'WARN .ai/state/HANDOFF.md contains secret-shaped text' <<<"$D1"
 printf '# Session Handoff\n\n- HEAD: `0123456789abcdef0123456789abcdef01234567`\n- next: run tests\n' > "$GD/.ai/state/HANDOFF.md"
-D2="$("$AC" doctor --repo "$GD" || true)"; ! grep -q 'secret-shaped' <<<"$D2"
+D2="$("$AC" doctor --repo "$GD" || true)"; assert_no_match -q 'secret-shaped' <<<"$D2"
 git -C "$GD" add -f .ai/state/HANDOFF.md; sed -i 's/^commit = true/commit = false/' "$GD/.ai/project-context.toml"
 D3="$("$AC" doctor --repo "$GD" || true)"; grep -q 'commit = false but .ai/state/HANDOFF.md is tracked' <<<"$D3"
 hpass 'gitignore: default commit=true ignores only .ai/state/* (HANDOFF.md tracked); commit=false ignores it too; idempotent, CRLF kept; doctor WARNs on secret-shaped handoff and on commit=false+tracked'
@@ -147,16 +147,16 @@ hk "$HF" claude Stop hf1 '{"last_assistant_message":"Built it."}' >/dev/null
   --decisions $'D1-DROPPED\nD2\nD3' --decisions $'D4\nD5\nD6\nD7 token=abcdef''123456789' \
   --deployed $'DEP1 staging up\nDEP2 rollback: git revert abc\nDEP3-DROPPED' >/dev/null )
 H="$HF/.ai/state/HANDOFF.claude.md"
-grep -q '^## Waiting on user' "$H"; grep -q 'W3 dns' "$H"; ! grep -q 'W4-DROPPED' "$H"
-test "$(grep -c '^- D[0-9]' "$H")" = 5; ! grep -q 'D1-DROPPED' "$H"; grep -q 'D7 token=\[REDACTED' "$H"; ! grep -q 'abcdef123456789' "$H"
-grep -q 'DEP2 rollback' "$H"; ! grep -q 'DEP3-DROPPED' "$H"
+grep -q '^## Waiting on user' "$H"; grep -q 'W3 dns' "$H"; assert_no_match -q 'W4-DROPPED' "$H"
+test "$(grep -c '^- D[0-9]' "$H")" = 5; assert_no_match -q 'D1-DROPPED' "$H"; grep -q 'D7 token=\[REDACTED' "$H"; assert_no_match -q 'abcdef123456789' "$H"
+grep -q 'DEP2 rollback' "$H"; assert_no_match -q 'DEP3-DROPPED' "$H"
 hk "$HF" claude SessionEnd hf1 '{"reason":"clear"}' >/dev/null
 HC="$(hk "$HF" claude SessionStart hf2 '{"source":"clear"}' | jq -r '.hookSpecificOutput.additionalContext')"
 TOP="${HC%%Recovery status*}"
 grep -q 'WAITING ON USER:' <<<"$TOP"; grep -q 'W1 approve' <<<"$TOP"; grep -q 'NEXT ACTION: Run NEXTMARK' <<<"$TOP"
-! grep -q 'D2' <<<"$TOP"; ! grep -q 'DEP1' <<<"$TOP"      # decisions/deployed are not promoted to the top
+assert_no_match -q 'D2' <<<"$TOP"; assert_no_match -q 'DEP1' <<<"$TOP"      # decisions/deployed are not promoted to the top
 test "${#HC}" -le 8000
-! grep -q 'Durable handoff excerpt' <<<"$HC"                          # the card is a map: no excerpt of the handoff
+assert_no_match -q 'Durable handoff excerpt' <<<"$HC"                          # the card is a map: no excerpt of the handoff
 # Flags omitted -> "nespecificat" in the file, no WAITING block, and empty sections are not paid for in the card.
 HF2="$TMP/hf2"; mkrepo "$HF2"; "$AC" init --repo "$HF2" --project hf2 >/dev/null
 hk "$HF2" claude SessionStart q1 '{"source":"startup"}' >/dev/null; hk "$HF2" claude UserPromptSubmit q1 '{"prompt":"p"}' >/dev/null
@@ -164,7 +164,7 @@ hk "$HF2" claude SessionStart q1 '{"source":"startup"}' >/dev/null; hk "$HF2" cl
 test "$(grep -c '^- nespecificat' "$HF2/.ai/state/HANDOFF.claude.md")" = 3
 hk "$HF2" claude SessionEnd q1 '{"reason":"clear"}' >/dev/null
 HC2="$(hk "$HF2" claude SessionStart q2 '{"source":"clear"}' | jq -r '.hookSpecificOutput.additionalContext')"
-! grep -q 'WAITING ON USER' <<<"$HC2"; grep -q 'NEXT ACTION: Do NEXT2' <<<"$HC2"; ! grep -q 'nespecificat' <<<"$HC2"
+assert_no_match -q 'WAITING ON USER' <<<"$HC2"; grep -q 'NEXT ACTION: Do NEXT2' <<<"$HC2"; assert_no_match -q 'nespecificat' <<<"$HC2"
 # YAML format carries the same fields.
 HF3="$TMP/hf3"; mkrepo "$HF3"; "$AC" init --repo "$HF3" --project hf3 --format yaml >/dev/null
 hk "$HF3" codex SessionStart y1 '{"source":"startup"}' >/dev/null; hk "$HF3" codex UserPromptSubmit y1 '{"prompt":"p"}' >/dev/null
@@ -257,7 +257,7 @@ hpass 'git calls run with core.fsmonitor=false (control: plain git does trigger 
 # ---- P3b: doctor warns when tomllib is missing (Python < 3.11 silently ignores the manifest) ----
 mkdir -p "$TMP/notoml"; printf 'raise ModuleNotFoundError("tomllib")\n' > "$TMP/notoml/tomllib.py"
 NT="$(PYTHONPATH="$TMP/notoml" "$AC" doctor --repo "$FM" || true)"; grep -q 'WARN tomllib unavailable' <<<"$NT"
-NT2="$("$AC" doctor --repo "$FM" || true)"; ! grep -q 'tomllib unavailable' <<<"$NT2"
+NT2="$("$AC" doctor --repo "$FM" || true)"; assert_no_match -q 'tomllib unavailable' <<<"$NT2"
 hpass 'doctor warns when tomllib is unavailable (and only then)'
 
 # ---- P3c: BrokenPipe on a closed reader is silent and exits 0 ----
@@ -298,7 +298,7 @@ test "$(find "$IH" -type f -not -path '*/state/*' -exec sha256sum {} + | sort | 
 # a locally modified skill is left in place; the codex skill (unmodified) is removed.
 echo 'edited by user' >> "$IH/.claude/skills/handoff/SKILL.md"
 inst --uninstall >/dev/null
-! grep -q 'agent-context hook' "$IH/.claude/settings.json"; ! grep -q 'agent-context hook' "$IH/.codex/hooks.json"
+assert_no_match -q 'agent-context hook' "$IH/.claude/settings.json"; assert_no_match -q 'agent-context hook' "$IH/.codex/hooks.json"
 grep -q '/opt/foreign/stop.sh' "$IH/.claude/settings.json"; grep -q '/opt/foreign/codex-start.sh' "$IH/.codex/hooks.json"
 jq -e '.theme=="dark"' "$IH/.claude/settings.json" >/dev/null
 test ! -e "$IH/.local/bin/agent-context"; test ! -e "$IH/.codex/skills/handoff/SKILL.md"
@@ -306,7 +306,7 @@ grep -q 'edited by user' "$IH/.claude/skills/handoff/SKILL.md"
 test -d "$IST"                                                                   # session state kept by default
 # --purge-state deletes it; --claude-only uninstall keeps the binary.
 inst --both >/dev/null; inst --uninstall --claude >/dev/null; test -e "$IH/.local/bin/agent-context"
-grep -q 'agent-context hook' "$IH/.codex/hooks.json"; ! grep -q 'agent-context hook' "$IH/.claude/settings.json"
+grep -q 'agent-context hook' "$IH/.codex/hooks.json"; assert_no_match -q 'agent-context hook' "$IH/.claude/settings.json"
 inst --uninstall --purge-state >/dev/null; test ! -e "$IST"
 hpass 'install.sh: backups before overwrite, idempotent, --dry-run is read-only, --uninstall removes only our hooks/skill/binary (foreign hooks and edited skill survive), --purge-state is explicit'
 
@@ -329,16 +329,16 @@ git -C "$PA" add -A; git -C "$PA" commit -qm ctx
 no_local() { # no_local <repo> : committed files carry no /home/, repo path, $HOME, hostname
   local f
   for f in $(git -C "$1" ls-files | grep -v '^h\.txt$'); do   # h.txt is the fixture's own seed
-    ! grep -qE '/home/|/Users/|/root\b' "$1/$f" || { echo "path in $f"; return 1; }
-    ! grep -qF "$PA" "$1/$f" || { echo "repo path in $f"; return 1; }
-    ! grep -qF "$HOME" "$1/$f" || { echo "HOME in $f"; return 1; }
-    ! grep -qiF "$HOSTN" "$1/$f" || { echo "host in $f"; return 1; }
+    assert_no_match -qE '/home/|/Users/|/root\b' "$1/$f" || { echo "path in $f"; return 1; }
+    assert_no_match -qF "$PA" "$1/$f" || { echo "repo path in $f"; return 1; }
+    assert_no_match -qF "$HOME" "$1/$f" || { echo "HOME in $f"; return 1; }
+    assert_no_match -qiF "$HOSTN" "$1/$f" || { echo "host in $f"; return 1; }
   done
 }
 no_local "$PA"
 git -C "$PA" ls-files | grep -qx '.ai/state/HANDOFF.claude.md'
 grep -q '^- Repository: `pathrepo`' "$PA/.ai/state/HANDOFF.claude.md"; grep -q '^- Branch:' "$PA/.ai/state/HANDOFF.claude.md"; grep -qE '^- HEAD: `[0-9a-f]{40}`' "$PA/.ai/state/HANDOFF.claude.md"; grep -q '^- Session: `pa1`' "$PA/.ai/state/HANDOFF.claude.md"
-! grep -q 'Full source session' "$PA/.ai/state/HANDOFF.claude.md"
+assert_no_match -q 'Full source session' "$PA/.ai/state/HANDOFF.claude.md"
 # Negative control: the local state (not committed) does keep the transcript path, and `recover` still prints it locally.
 grep -rqF "$FAKEHOME/.claude/projects/x/pa1.jsonl" "$AGENT_CONTEXT_STATE_DIR"
 ( cd "$PA" && "$AC" recover --session pa1 ) | grep -qF "$FAKEHOME/.claude/projects/x/pa1.jsonl"
@@ -356,7 +356,7 @@ hk "$PY2" codex SessionStart py1 "{\"source\":\"startup\",\"transcript_path\":\"
 hk "$PY2" codex UserPromptSubmit py1 '{"prompt":"p"}' >/dev/null
 ( cd "$PY2" && CODEX_THREAD_ID=py1 "$AC" handoff --harness codex --objective "at $PY2 on $HOSTN" --next-action "n" >/dev/null )
 grep -q '^repository: pathyaml' "$PY2/.ai/state/HANDOFF.codex.md"
-! grep -qE '/home/' "$PY2/.ai/state/HANDOFF.codex.md"; ! grep -qF "$PY2" "$PY2/.ai/state/HANDOFF.codex.md"; ! grep -qiF "$HOSTN" "$PY2/.ai/state/HANDOFF.codex.md"
+assert_no_match -qE '/home/' "$PY2/.ai/state/HANDOFF.codex.md"; assert_no_match -qF "$PY2" "$PY2/.ai/state/HANDOFF.codex.md"; assert_no_match -qiF "$HOSTN" "$PY2/.ai/state/HANDOFF.codex.md"
 hpass 'no local paths: committed files (HANDOFF.md md+yaml, PROJECT.md, manifest, AGENTS.md, CLAUDE.md, .gitignore) contain no /home/, repo path, $HOME or hostname; identifiers kept; local state and `recover` still carry the transcript path'
 
 # ---- B: opt-in raw payload dump (AGENT_CONTEXT_DUMP=1), private, capped, fail-open ----
@@ -368,7 +368,6 @@ dumprun hk "$DR" claude SessionStart d0 '{"source":"startup"}' >/dev/null
 dumprun hk "$DR" claude UserPromptSubmit d0 '{"prompt":"DUMP-OFF-PROMPT"}' >/dev/null
 AGENT_CONTEXT_DUMP=0 dumprun hk "$DR" claude UserPromptSubmit d0 '{"prompt":"DUMP-ZERO-PROMPT"}' >/dev/null
 test ! -e "$DS/payload-dump.jsonl"
-! grep -rq 'DUMP-OFF-PROMPT' "$DS/payload-dump.jsonl" 2>/dev/null
 # Positive: with the variable, each event is recorded raw, with ms timestamp and event name, 0600, in state (not in the project).
 export AGENT_CONTEXT_DUMP=1
 dumprun hk "$DR" claude SessionStart d1 '{"source":"startup","transcript_path":"/x/y.jsonl"}' >/dev/null
@@ -378,7 +377,7 @@ test "$(wc -l < "$DS/payload-dump.jsonl")" = 2
 test "$(stat -c %a "$DS/payload-dump.jsonl")" = 600; test "$(stat -c %a "$DS")" = 700
 jq -e -s '.[0].event=="SessionStart" and .[0].agent=="claude" and .[0].payload.source=="startup" and .[1].event=="UserPromptSubmit" and .[1].payload.prompt=="DUMP-ON-PROMPT" and .[1].payload.extra_unknown_field.a==1 and (.[1].ts_ms>=.[0].ts_ms)' "$DS/payload-dump.jsonl" >/dev/null
 grep -qE '"ts":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.[0-9]{3}[+-][0-9]{2}:[0-9]{2}"' "$DS/payload-dump.jsonl"   # millisecond resolution
-! grep -rq 'DUMP-ON-PROMPT' "$DR/.ai" "$DR/AGENTS.md" "$DR/CLAUDE.md"
+assert_no_match -rq 'DUMP-ON-PROMPT' "$DR/.ai" "$DR/AGENTS.md" "$DR/CLAUDE.md"
 # Not even with the variable does an un-initialised repo get dumped (opt-in stays strict).
 NDI="$TMP/dumpnoinit"; mkrepo "$NDI"; BEFORE="$(md5sum < "$DS/payload-dump.jsonl")"
 AGENT_CONTEXT_DUMP=1 dumprun hk "$NDI" claude UserPromptSubmit z1 '{"prompt":"DUMP-NOINIT"}' >/dev/null
@@ -388,7 +387,7 @@ dumprun "$AC" dump --show 2>/dev/null | grep -q 'DUMP-ON-PROMPT'
 dumprun "$AC" dump --show 2>&1 >/dev/null | grep -qi 'prompts'                 # warning on stderr
 dumprun "$AC" dump --clear >/dev/null; test ! -e "$DS/payload-dump.jsonl"
 test -z "$(dumprun "$AC" dump --show 2>/dev/null)"
-! dumprun "$AC" dump >/dev/null 2>&1                                              # one of --show/--clear is required
+assert_rc 2 dumprun "$AC" dump >/dev/null 2>&1                                    # one of --show/--clear is required
 # Cap: only the newest 200 events survive rotation (driven in-process: 230 hook spawns would only be slow).
 python3 - "$AC" "$DS" <<'PY'
 import importlib.machinery,importlib.util,os,sys,json
@@ -422,7 +421,7 @@ test "$(wc -l < "$J")" = 4; test "$(stat -c %a "$J")" = 600          # on by def
 jq -e -s '.[1].event=="UserPromptSubmit" and .[1].agent=="claude" and (.[1].ts_ms|type=="number") and (.[1].fields|index("prompt")!=null) and (.[1].fields|index("cwd")!=null) and (.[0].fields|index("source")!=null)' "$J" >/dev/null
 grep -qE '"ts":"[0-9-]{10}T[0-9:]{8}\.[0-9]{3}' "$J"                 # ms timestamp
 # Negative: no payload VALUE (nor nested key) ever reaches the journal.
-! grep -q 'JVAL' "$J"; ! grep -q 'inner_key' "$J"; ! grep -q "$JR" "$J"
+assert_no_match -q 'JVAL' "$J"; assert_no_match -q 'inner_key' "$J"; assert_no_match -q "$JR" "$J"
 # Not for un-initialised repos; unwritable journal does not break the hook.
 JNI="$TMP/jnoinit"; mkrepo "$JNI"
 jrun hk "$JNI" claude UserPromptSubmit nj1 '{"prompt":"x"}' >/dev/null; test "$(wc -l < "$J")" = 4
@@ -439,7 +438,7 @@ assert len(rows)==300 and 'f40' in rows[0]['fields'] and 'f339' in rows[-1]['fie
 PY
 # doctor: complete payloads -> PASS, no payload WARN.
 D_OK="$(jrun "$AC" doctor --repo "$JR" || true)"
-grep -q 'PASS all expected payload fields present' <<<"$D_OK"; ! grep -q 'WARN .*payload lacks' <<<"$D_OK"
+grep -q 'PASS all expected payload fields present' <<<"$D_OK"; assert_no_match -q 'WARN .*payload lacks' <<<"$D_OK"
 # doctor: a missing field is reported with agent, event and what depends on it.
 jrun hk "$JR" codex SessionStart jm1 '{"source":"startup"}' >/dev/null
 jrun hk "$JR" codex UserPromptSubmit jm1 '{"text":"no prompt field here"}' >/dev/null
@@ -447,14 +446,14 @@ jrun hk "$JR" codex Stop jm1 '{}' >/dev/null
 D_BAD="$(jrun "$AC" doctor --repo "$JR" || true)"
 grep -q 'WARN codex UserPromptSubmit: payload lacks prompt in 1 of 1' <<<"$D_BAD"
 grep -q 'WARN codex Stop: payload lacks last_assistant_message' <<<"$D_BAD"
-! grep -q 'WARN claude' <<<"$D_BAD"; ! grep -q 'WARN codex SessionStart' <<<"$D_BAD"       # complete events stay clean
+assert_no_match -q 'WARN claude' <<<"$D_BAD"; assert_no_match -q 'WARN codex SessionStart' <<<"$D_BAD"       # complete events stay clean
 grep -q 'saving the unfinished request' <<<"$D_BAD"
 # dump auto-expiry: (1) per-entry age with the dump on, (2) whole file older than 24 h with the dump off, (3) fresh file untouched.
 XS="$TMP/xstate"; mkdir -p "$XS"; chmod 700 "$XS"
 OLD=$(( ($(date +%s) - 90000) * 1000 )); NEW=$(( $(date +%s) * 1000 ))
 printf '{"ts_ms":%s,"event":"Stop","agent":"claude","payload":{"m":"OLD-ENTRY"}}\n{"ts_ms":%s,"event":"Stop","agent":"claude","payload":{"m":"FRESH-ENTRY"}}\n' "$OLD" "$NEW" > "$XS/payload-dump.jsonl"; chmod 600 "$XS/payload-dump.jsonl"
 AGENT_CONTEXT_DUMP=1 AGENT_CONTEXT_STATE_DIR="$XS" hk "$JR" claude UserPromptSubmit x1 '{"prompt":"p"}' >/dev/null
-! grep -q 'OLD-ENTRY' "$XS/payload-dump.jsonl"; grep -q 'FRESH-ENTRY' "$XS/payload-dump.jsonl"; grep -q '"event":"UserPromptSubmit"' "$XS/payload-dump.jsonl"
+assert_no_match -q 'OLD-ENTRY' "$XS/payload-dump.jsonl"; grep -q 'FRESH-ENTRY' "$XS/payload-dump.jsonl"; grep -q '"event":"UserPromptSubmit"' "$XS/payload-dump.jsonl"
 AGENT_CONTEXT_STATE_DIR="$XS" hk "$JR" claude UserPromptSubmit x1 '{"prompt":"p"}' >/dev/null   # dump off: fresh file stays
 test -s "$XS/payload-dump.jsonl"
 touch -d '2 days ago' "$XS/payload-dump.jsonl"
@@ -478,13 +477,13 @@ hk "$CD" claude SessionEnd c1 '{"reason":"clear"}' >/dev/null
 C1="$(hk "$CD" claude SessionStart c2 '{"source":"clear"}' | card_of)"
 echo "CARD SIZE (handoff written by agent, realistic): ${#C1} chars (target 2000, hard cap 8000)"
 test "${#C1}" -le 2000
-grep -q '^Save type: handoff scris de agent$' <<<"$C1"; ! grep -q 'salvare automata' <<<"$C1"
+grep -q '^Save type: handoff scris de agent$' <<<"$C1"; assert_no_match -q 'salvare automata' <<<"$C1"
 TOP1="${C1%%Recovery status*}"
 grep -q '^WAITING ON USER:' <<<"$TOP1"; grep -q 'staging DB credentials' <<<"$TOP1"; grep -q '^NEXT ACTION: Run the full suite' <<<"$TOP1"
 for k in 'Repo: cardproj' 'Branch:' 'HEAD:' 'Recovery status: EXACT PREDECESSOR RECOVERED' 'Handoff: .ai/state/HANDOFF.claude.md [present]' 'Archive:' 'agent-context recover'; do grep -qF "$k" <<<"$C1" || { echo "card lacks: $k"; exit 1; }; done
 grep -q 'Last request: Please finish the invoice export' <<<"$C1"; grep -q 'Last reply: The CSV writer' <<<"$C1"
-! grep -q 'Durable handoff excerpt' <<<"$C1"; ! grep -q 'Decisions' <<<"$C1"; ! grep -q 'CSV, not XLSX' <<<"$C1"; ! grep -q 'nothing deployed' <<<"$C1"   # decisions/deployed stay in the file
-! grep -qE '^## ' <<<"$C1"
+assert_no_match -q 'Durable handoff excerpt' <<<"$C1"; assert_no_match -q 'Decisions' <<<"$C1"; assert_no_match -q 'CSV, not XLSX' <<<"$C1"; assert_no_match -q 'nothing deployed' <<<"$C1"   # decisions/deployed stay in the file
+assert_no_match -qE '^## ' <<<"$C1"
 # (2) automatic save only (no handoff command): type says so, no WAITING/NEXT blocks.
 CA="$TMP/cardauto"; mkrepo "$CA"; "$AC" init --repo "$CA" --project cardauto >/dev/null
 hk "$CA" claude SessionStart a1 '{"source":"startup"}' >/dev/null
@@ -494,8 +493,8 @@ hk "$CA" claude SessionEnd a1 '{"reason":"clear"}' >/dev/null
 C2="$(hk "$CA" claude SessionStart a2 '{"source":"clear"}' | card_of)"
 echo "CARD SIZE (automatic save, realistic): ${#C2} chars"
 test "${#C2}" -le 2000
-grep -q '^Save type: salvare automata (fara Waiting/Decisions)$' <<<"$C2"; ! grep -q 'handoff scris de agent' <<<"$C2"
-! grep -q 'WAITING ON USER' <<<"$C2"; ! grep -q 'NEXT ACTION' <<<"$C2"
+grep -q '^Save type: salvare automata (fara Waiting/Decisions)$' <<<"$C2"; assert_no_match -q 'handoff scris de agent' <<<"$C2"
+assert_no_match -q 'WAITING ON USER' <<<"$C2"; assert_no_match -q 'NEXT ACTION' <<<"$C2"
 grep -q 'AUTO-REQUEST' <<<"$C2"; grep -q 'AUTO-REPLY' <<<"$C2"
 # (3) nothing saved before: third type, and the no-rediscovery rule is present.
 CN="$TMP/cardnone"; mkrepo "$CN"; "$AC" init --repo "$CN" --project cardnone >/dev/null
@@ -566,15 +565,15 @@ for FMT in md yaml; do
   hk "$RD" claude SessionStart r1 '{"source":"startup"}' >/dev/null
   ( cd "$RD" && CLAUDE_SESSION_ID=r1 "$AC" handoff --harness claude --objective o --next-action n \
       --note "deploy: sshpass -p ${FK}ssh ssh u@h; curl -u a:${FK}curl x; key sk-ant-api03-${FK}; {\"token\":\"${FK}json\"}; password=${FK}kv" >/dev/null )
-  ! grep -q "$FK" "$RD/.ai/state/HANDOFF.claude.md"
+  assert_no_match -q "$FK" "$RD/.ai/state/HANDOFF.claude.md"
   grep -q 'REDACTED:ANTHROPIC_KEY' "$RD/.ai/state/HANDOFF.claude.md"
-  D="$("$AC" doctor --repo "$RD" || true)"; ! grep -q 'secret-shaped' <<<"$D"
+  D="$("$AC" doctor --repo "$RD" || true)"; assert_no_match -q 'secret-shaped' <<<"$D"
 done
 # doctor warns about each committed file that holds a secret, without printing the secret.
 for f in .ai/state/HANDOFF.md .ai/PROJECT.md AGENTS.md CLAUDE.md; do printf '\nkey sk-ant-api03-%s\n' "$FK" >> "$RD/$f"; done
 D="$("$AC" doctor --repo "$RD" || true)"
 for f in .ai/state/HANDOFF.md .ai/PROJECT.md AGENTS.md CLAUDE.md; do grep -qF "WARN $f contains secret-shaped text" <<<"$D"; done
-! grep -qF "$FK" <<<"$D"
+assert_no_match -qF "$FK" <<<"$D"
 hpass 'extended redaction: every new pattern masked and stable, no false positives on git hashes / session ids / plain text; --note secret reaches HANDOFF.md masked (md+yaml); doctor WARNs per committed file without echoing the secret'
 
 # ---- F1: repeated --waiting-on / --deployed are combined, limits apply to the combined list ----
@@ -589,7 +588,7 @@ grep -qx -- '- WAIT-ONE' <<<"$F1C"; grep -qx -- '- WAIT-TWO' <<<"$F1C"
 # Negative: the caps count the combined list (flags and newlines together).
 ( cd "$F1" && CLAUDE_SESSION_ID=f1b "$AC" handoff --harness claude --objective o --next-action n --waiting-on "$(printf 'W1\nW2')" --waiting-on W3 --waiting-on W4-OVER --deployed D1 --deployed D2 --deployed D3-OVER >/dev/null )
 grep -qx -- '- W3' "$F1/.ai/state/HANDOFF.claude.md"; grep -qx -- '- D2' "$F1/.ai/state/HANDOFF.claude.md"
-! grep -q 'W4-OVER\|D3-OVER' "$F1/.ai/state/HANDOFF.claude.md"
+assert_no_match -q 'W4-OVER\|D3-OVER' "$F1/.ai/state/HANDOFF.claude.md"
 hpass 'F1: repeated --waiting-on/--deployed all reach HANDOFF.md and the card; 3/2 line caps apply to the combined list'
 
 # ---- F2: one handoff file per agent; no blocking, newest wins, the other agent's open items stay visible ----
@@ -606,8 +605,8 @@ f2start claude f2a >/dev/null; f2work claude f2a; f2start codex f2b >/dev/null; 
 grep -q '^Handoff saved: .*HANDOFF.codex.md' <<<"$(f2h codex f2b F2-CODEX WAIT-CODEX)"
 grep -q '^Handoff saved: .*HANDOFF.claude.md' <<<"$(f2h claude f2a F2-CLAUDE WAIT-CLAUDE)"
 grep -q F2-CODEX "$H2/HANDOFF.codex.md"; grep -q F2-CLAUDE "$H2/HANDOFF.claude.md"
-! grep -q F2-CODEX "$H2/HANDOFF.claude.md"; grep -q 'bootstrap placeholder' "$H2/HANDOFF.md"
-! git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
+assert_no_match -q F2-CODEX "$H2/HANDOFF.claude.md"; grep -q 'bootstrap placeholder' "$H2/HANDOFF.md"
+assert_rc 1 git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
 f2end claude f2a; f2end codex f2b
 # newest by the date inside the file wins, even when the older file has the newer mtime.
 touch "$H2/HANDOFF.codex.md"
@@ -617,13 +616,13 @@ grep -q -- '- WAIT-CLAUDE' <<<"$C"; grep -q -- '- (codex) WAIT-CODEX' <<<"$C"
 # once a session that started after the codex file writes its own handoff, the old item is gone.
 f2end claude f2c; sleep 1.1; f2start claude f2d >/dev/null; f2work claude f2d
 f2h claude f2d F2-LATER WAIT-LATER >/dev/null; f2end claude f2d
-! grep -q 'WAIT-CODEX' <<<"$(f2start claude f2e)"
+assert_no_match -q 'WAIT-CODEX' <<<"$(f2start claude f2e)"
 f2end claude f2e
 # two windows of one agent: the later write is told which unseen items it replaces; a sequential one is not.
 f2start claude f2x >/dev/null; f2work claude f2x; f2start claude f2y >/dev/null; f2work claude f2y
-sleep 1.1; ! grep -q '^Replaced' <<<"$(f2h claude f2x F2-X WAIT-X)"
+sleep 1.1; assert_no_match -q '^Replaced' <<<"$(f2h claude f2x F2-X WAIT-X)"
 grep -q '^Replaced .*WAIT-X' <<<"$(f2h claude f2y F2-Y WAIT-Y)"
-! grep -q '^Replaced' <<<"$(f2h claude f2y F2-Y2 WAIT-Y2)"
+assert_no_match -q '^Replaced' <<<"$(f2h claude f2y F2-Y2 WAIT-Y2)"
 # YAML files are ordered and read the same way.
 sleep 1.1; f2start codex f2z >/dev/null; f2work codex f2z; f2h codex f2z F2-YAML WAIT-YAML yaml >/dev/null
 C="$(f2start claude f2w)"; grep -qF 'Handoff: .ai/state/HANDOFF.codex.md' <<<"$C"; grep -q 'WAIT-YAML' <<<"$C"
@@ -631,8 +630,13 @@ C="$(f2start claude f2w)"; grep -qF 'Handoff: .ai/state/HANDOFF.codex.md' <<<"$C
 sed -i '/HANDOFF\.\(claude\|codex\)/d' "$F2/.gitignore"
 grep -q 'WARN commit = true but .ai/state/HANDOFF.claude.md is ignored' <<<"$("$AC" doctor --repo "$F2" || true)"
 f2h claude f2w F2-FIX WAIT-FIX >/dev/null
-! git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
+assert_rc 1 git -C "$F2" check-ignore -q .ai/state/HANDOFF.claude.md
 hpass 'F2: one handoff file per agent, no blocking; newest by content wins; other agent open items shown until superseded; same-agent replace is reported; .gitignore self-repairs'
+
+# ---- F2b: session start and handoff inside the same second, both orders, plus states saved at whole seconds ----
+SS="$TMP/samesecond"; mkrepo "$SS"; "$AC" init --repo "$SS" --project samesecond >/dev/null
+AGENT_CONTEXT_STATE_DIR="$TMP/samesecond-state" python3 "$ROOT_DIR/tests/same_second.py" "$AC" "$SS"
+hpass 'F2b: no false "Replaced" when a handoff precedes the session start within one second; a later one still warns; whole-second states handled'
 
 # ---- F3: "Last request" skips the handoff command itself (/handoff and $handoff) ----
 F3="$TMP/f3"; mkrepo "$F3"; "$AC" init --repo "$F3" --project f3 >/dev/null
@@ -659,7 +663,7 @@ unset TMUX_PANE
 hpass 'F3: Last request skips /handoff and $handoff (also unfinished or repeated); ordinary prompts mentioning handoff are kept'
 
 # ---- F4: the card no longer asks for acknowledge; the command itself still works ----
-! grep -q 'acknowledge' <<<"$C1$C2$C3"
+assert_no_match -q 'acknowledge' <<<"$C1$C2$C3"
 grep -q '^Recover: agent-context recover' <<<"$C1"
 grep -q 'Acknowledged handoff: status=accepted' <<<"$("$AC" acknowledge --repo "$CN" --harness codex --session-id n1 --status accepted)"
 hpass 'F4: card has no acknowledge line; agent-context acknowledge still records'
@@ -676,7 +680,7 @@ hk "$F5" codex SessionEnd f5a '{"reason":"F5-REASON"}' >/dev/null
 grep -q 'F5-REASON' <<<"$("$AC" dump --show 2>/dev/null)"
 "$AC" dump --off >/dev/null; test ! -e "$FLAG"
 hk "$F5" codex SessionStart f5b '{"source":"F5-AFTER-OFF"}' >/dev/null
-! grep -q 'F5-AFTER-OFF' "$DUMPF"; grep -q 'F5-REASON' "$DUMPF"   # --off keeps what was recorded
+assert_no_match -q 'F5-AFTER-OFF' "$DUMPF"; grep -q 'F5-REASON' "$DUMPF"   # --off keeps what was recorded
 # 24 h: an expired flag is removed and nothing more is recorded.
 "$AC" dump --clear >/dev/null; python3 -c 'import time;print(int((time.time()-90000)*1000))' > "$FLAG"
 hk "$F5" codex SessionStart f5c '{"source":"startup"}' >/dev/null
@@ -697,9 +701,9 @@ hk "$FM" claude SessionStart m1 '{"source":"startup"}' >/dev/null
 hk "$FM" claude UserPromptSubmit m1 '{"prompt":"fm work"}' >/dev/null
 fmh() { ( cd "$FM" && CLAUDE_SESSION_ID=m1 "$AC" handoff --harness claude --objective o --next-action n "$@" ); }
 grep -q '^Missing: --waiting-on, --decisions, --deployed\.' <<<"$(fmh)"
-! grep -q '^Missing:' <<<"$(fmh --waiting-on nespecificat --decisions nespecificat --deployed nespecificat)"
-! grep -q '^Missing:' <<<"$(fmh --waiting-on KEEP-WAIT --decisions KEEP-DEC --deployed KEEP-DEP)"
-! grep -q '^Missing:' <<<"$(fmh --waiting-on nespecificat)"
+assert_no_match -q '^Missing:' <<<"$(fmh --waiting-on nespecificat --decisions nespecificat --deployed nespecificat)"
+assert_no_match -q '^Missing:' <<<"$(fmh --waiting-on KEEP-WAIT --decisions KEEP-DEC --deployed KEEP-DEP)"
+assert_no_match -q '^Missing:' <<<"$(fmh --waiting-on nespecificat)"
 for k in KEEP-WAIT KEEP-DEC KEEP-DEP; do grep -qx -- "- $k" "$FM/.ai/state/HANDOFF.claude.md"; done
 for f in "$ROOT_DIR"/skills/*/SKILL.md; do for fl in objective next-action waiting-on decisions deployed; do grep -qF -- "--$fl '...'" "$f"; done; done
 hpass 'F1b: Missing line for omitted fields only; nespecificat keeps earlier values; both skills carry the full template'
@@ -722,7 +726,7 @@ grep -q '^Unfinished request: F8-BEFORE-POWER-LOSS' <<<"$(f8card f8next)"
 # negative: closing an idle older window later does not make it the newest work.
 f8 SessionStart f8idle '{"source":"startup"}' >/dev/null; f8 UserPromptSubmit f8idle '{"prompt":"F8-IDLE-WINDOW"}' >/dev/null; f8set f8idle 5000
 f8 SessionEnd f8idle '{"reason":"other"}' >/dev/null
-C="$(f8card f8later)"; grep -q 'F8-BEFORE-POWER-LOSS' <<<"$C"; ! grep -q 'F8-IDLE-WINDOW' <<<"$C"
+C="$(f8card f8later)"; grep -q 'F8-BEFORE-POWER-LOSS' <<<"$C"; assert_no_match -q 'F8-IDLE-WINDOW' <<<"$C"
 hpass 'F8: after a crash the dead session (prompt kept) is the predecessor, hours later too; empty and merely-closed idle sessions do not take its place'
 
 # ---- F9: recover shows the content of a resumed session; a reply is not attributed to an unfinished request ----
@@ -732,12 +736,31 @@ f9 SessionStart f9a '{"source":"startup"}' >/dev/null; f9 UserPromptSubmit f9a '
 f9 Stop f9a '{"last_assistant_message":"F9-OLD-REPLY"}' >/dev/null; f9 UserPromptSubmit f9a '{"prompt":"F9-UNFINISHED"}' >/dev/null
 f9 SessionEnd f9a '{"reason":"prompt_input_exit"}' >/dev/null
 C="$(f9 SessionStart f9b '{"source":"startup"}' | card_of)"
-grep -q '^Unfinished request: F9-UNFINISHED' <<<"$C"; grep -q '^Reply to the previous request: F9-OLD-REPLY' <<<"$C"; ! grep -q '^Last reply:' <<<"$C"
+grep -q '^Unfinished request: F9-UNFINISHED' <<<"$C"; grep -q '^Reply to the previous request: F9-OLD-REPLY' <<<"$C"; assert_no_match -q '^Last reply:' <<<"$C"
 f9 SessionEnd f9b '{"reason":"other"}' >/dev/null
 f9 SessionStart f9a '{"source":"resume"}' >/dev/null    # empty state with the same id
 grep -q '^Unfinished request (no reply saved): F9-UNFINISHED' <<<"$("$AC" recover --repo "$F9" --session f9a)"
 # negative: without an unfinished request the label stays "Last reply".
 f9 UserPromptSubmit f9a '{"prompt":"next"}' >/dev/null; f9 Stop f9a '{"last_assistant_message":"F9-DONE"}' >/dev/null
 f9 SessionEnd f9a '{"reason":"clear"}' >/dev/null
-C="$(f9 SessionStart f9c '{"source":"startup"}' | card_of)"; grep -q '^Last reply: F9-DONE' <<<"$C"; ! grep -q '^Reply to the previous' <<<"$C"
+C="$(f9 SessionStart f9c '{"source":"startup"}' | card_of)"; grep -q '^Last reply: F9-DONE' <<<"$C"; assert_no_match -q '^Reply to the previous' <<<"$C"
 hpass 'F9: recover --session skips the empty resumed state; card labels the earlier reply when a request is unfinished'
+
+# ---- R1: a durable handoff without a predecessor session: the card uses it and does not ask for the workstream ----
+R1="$TMP/r1"; mkrepo "$R1"; "$AC" init --repo "$R1" --project r1 >/dev/null
+r1card() { AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-$1" hk "$R1" claude SessionStart "$1" '{"source":"startup"}' | card_of; }
+# negative: neither a handoff nor a predecessor: the request stays.
+C="$(r1card r1none)"; grep -q '^No predecessor: .*ask for the workstream' <<<"$C"
+# positive: HANDOFF.claude.md exists, the session state is gone (other machine, purged state).
+AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-old" hk "$R1" claude SessionStart r1old '{"source":"startup"}' >/dev/null
+AGENT_CONTEXT_STATE_DIR="$TMP/r1-state-old" "$AC" handoff --repo "$R1" --harness claude --session-id r1old --objective 'R1-OBJ' --next-action 'R1-NEXT' --waiting-on 'R1-WAIT' >/dev/null
+C="$(r1card r1new)"
+grep -q '^NEXT ACTION: R1-NEXT' <<<"$C"; grep -q 'R1-WAIT' <<<"$C"; grep -q '^Handoff: .ai/state/HANDOFF.claude.md \[present\]' <<<"$C"
+if grep -qi 'workstream' <<<"$C"; then echo 'R1: card with a durable handoff still asks for the workstream'; exit 1; fi
+grep -q '^No predecessor session: continue from .ai/state/HANDOFF.claude.md' <<<"$C"
+# negative: a handoff from an unrelated history is ignored, so the request stays.
+printf '# Session Handoff\n\n- HEAD: `%s`\n\n## Next action\n\nR1-FOREIGN\n' 0123456789abcdef0123456789abcdef01234567 > "$R1/.ai/state/HANDOFF.claude.md"
+C="$(r1card r1foreign)"; grep -q 'ask for the workstream' <<<"$C"
+# the managed AGENTS.md block says the same as the card.
+grep -q 'names no durable handoff' "$R1/AGENTS.md"
+hpass 'R1: with a durable handoff and no predecessor the card continues from it; without one it still asks for the workstream'

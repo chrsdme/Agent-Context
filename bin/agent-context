@@ -33,7 +33,7 @@ CONTINUITY='''<!-- AGENT-CONTEXT-CONTINUITY -->
 
 - Handoff: `.ai/state/HANDOFF.claude.md` / `HANDOFF.codex.md` / `HANDOFF.freebuff.md`, newest wins; manifest: `.ai/project-context.toml`. Identity is the root commit hash (`root_commits`), never a path.
 - At a session boundary write a handoff (`/handoff`) and start fresh instead of rediscovering the repo.
-- If the start card says no exact predecessor was found, do NOT search legacy handovers, logs or git history to rebuild it: report the miss, use `agent-context recover --list`, or ask for the workstream.
+- If the start card says no exact predecessor was found and names no durable handoff to continue from, do NOT search legacy handovers, logs or git history to rebuild it: report the miss, use `agent-context recover --list`, or ask for the workstream.
 <!-- /AGENT-CONTEXT-CONTINUITY -->'''
 
 IDENTITY='''<!-- AGENT-CONTEXT-PROJECT-IDENTITY-GUARD -->
@@ -321,6 +321,12 @@ def handoff_value(text,label,key):
 def stamp(value):
     try: return dt.datetime.fromisoformat(value).timestamp()
     except Exception: return 0.0
+def is_after(a,b):
+    # Is timestamp a later than b? Older states hold whole seconds (truncated), so if either side does, compare whole seconds:
+    # inside one second the order is unknown and must not count as "later".
+    x,y=stamp(a),stamp(b)
+    if not ('.' in a and '.' in b): x,y=int(x),int(y)
+    return x>y
 def read_handoffs(root,m):
     # Written handoffs, newest first by the date inside the file (mtime changes on git checkout).
     out=[]
@@ -329,8 +335,8 @@ def read_handoffs(root,m):
         except Exception: continue
         if not text or 'bootstrap placeholder' in text: continue
         out.append({'agent':agent,'rel':rel,'text':text,'head':handoff_head(text),'session':handoff_value(text,'Session','session'),
-                    'updated':stamp(handoff_value(text,'Updated','updated')),'started':stamp(handoff_value(text,'Session started','session_started'))})
-    return sorted(out,key=lambda f:f['updated'],reverse=True)
+                    'updated':handoff_value(text,'Updated','updated'),'started':handoff_value(text,'Session started','session_started')})
+    return sorted(out,key=lambda f:stamp(f['updated']),reverse=True)
 def manifest_file(root): return root/'.ai/project-context.toml'
 def load_manifest(root):
     data={}; p=manifest_file(root)
@@ -483,7 +489,7 @@ def ensure_session(root,payload,h):
     p=spath(root,h,sid); snap=git_snapshot(root)
     if p.exists(): s=read_json(p,{})
     else:
-        m=load_manifest(root); s={'version':1,'project':m['project'],'repo_root':str(root),'harness':h,'session_id':sid,'transcript_path':payload.get('transcript_path'),'started_at':now_iso(),'started_epoch':epoch(),'updated_at':now_iso(),'updated_epoch':epoch(),'source':payload.get('source'),'turn_count':0,'pending_prompt':None,'turns':[],'material_events':[],'status':'active','git_initial':snap,'git_current':snap,'handoff_promoted':False,'last_error':None}
+        m=load_manifest(root); s={'version':1,'project':m['project'],'repo_root':str(root),'harness':h,'session_id':sid,'transcript_path':payload.get('transcript_path'),'started_at':iso_ms(),'started_epoch':epoch(),'updated_at':now_iso(),'updated_epoch':epoch(),'source':payload.get('source'),'turn_count':0,'pending_prompt':None,'turns':[],'material_events':[],'status':'active','git_initial':snap,'git_current':snap,'handoff_promoted':False,'last_error':None}
     s['transcript_path']=payload.get('transcript_path') or s.get('transcript_path'); s['cwd']=payload.get('cwd') or s.get('cwd')
     save_state(p,s); return s,p
 def save_state(p,s): s['updated_at']=now_iso(); s['updated_epoch']=epoch(); redact_state(s); atomic_json(p,s)
@@ -825,14 +831,14 @@ def context_card(root,h,payload,prior_sid=None,snap=None,healed=None):
         foreign=foreign or f
     hp=root/(durable['rel'] if durable else m['handoff'])
     own=(pred or {}).get('handoff_fields') or {}
-    newer=bool(own and durable and durable['session']!=pred.get('session_id') and durable['updated']>stamp(pred.get('handoff_at','')))
+    newer=bool(own and durable and durable['session']!=pred.get('session_id') and is_after(durable['updated'],pred.get('handoff_at','')))
     hf={} if newer else own  # another session handed off later: the card follows the newest handoff
     dur=durable_fields(durable['text']) if (durable and not hf) else {}
     top_w=specified(hf.get('waiting_on') or dur.get('waiting_on')); top_n=specified([hf.get('next_action') or dur.get('next_action')])
     # Open items of the other agent (or of another session): hidden once the newest handoff's session started after them.
     shown=pred.get('session_id') if hf else (durable or {}).get('session'); more=[]
     for f in files:
-        if not f['agent'] or not durable or f['session']==shown or (f is not durable and durable['started']>f['updated']): continue
+        if not f['agent'] or not durable or f['session']==shown or (f is not durable and is_after(durable['started'],f['updated'])): continue
         items=[x for x in specified(durable_fields(f['text'])['waiting_on']) if x not in top_w]
         if items and kin(f): more+=[(f['agent'],x) for x in items[:3]]
     if pred: save=SAVE_AGENT if own else SAVE_AUTO
@@ -859,6 +865,8 @@ def context_card(root,h,payload,prior_sid=None,snap=None,healed=None):
                 label='Reply to the previous request: ' if real_prompt(pred.get('pending_prompt')) else 'Last reply: '
                 st.append(label+one_line(last['assistant'],int(300*sc)))
             st.append(f"Predecessor: {pred.get('harness')} {pred.get('updated_at')} session={pred.get('session_id')} status={pred.get('status')}")
+        elif durable:
+            st.append(f"No predecessor session: continue from {durable['rel']}; do NOT search legacy handovers, logs or git history.")
         else:
             st.append('No predecessor: do NOT search legacy handovers, logs or git history to rebuild it; report the miss and ask for the workstream.')
         if foreign: st.append(f"Durable handoff was written at commit {foreign['head'][:12]}, not on this branch's history: ignored.")
@@ -946,7 +954,7 @@ def current_state(root,h=None,sid=None):
 def replaced_items(root,m,rel,sid,since,waiting):
     # Open items of a same-agent handoff (other session, written after `since`) that the new one does not carry.
     for f in read_handoffs(root,m):
-        if f['rel']==rel and f['session']!=sid and f['updated']>since:
+        if f['rel']==rel and f['session']!=sid and is_after(f['updated'],since):
             return [x for x in specified(durable_fields(f['text'])['waiting_on']) if x not in waiting]
     return []
 def cmd_handoff_hookless(a,root):
@@ -964,7 +972,7 @@ def cmd_handoff_hookless(a,root):
     # No claim check: without recorded tool events every claim would be flagged.
     ht=handoff_text(s,a.mode,a.objective,a.next_action,a.note,fmt=m['format'])
     rel=agent_rel(m['handoff'],a.harness); canonical=root/rel
-    lost=replaced_items(root,m,rel,sid,0.0,s['handoff_fields']['waiting_on'])
+    lost=replaced_items(root,m,rel,sid,'',s['handoff_fields']['waiting_on'])
     ensure_gitignore(root,m); atomic_text(canonical,ht); print(f'Handoff saved: {canonical}')
     if lost: print(f"Replaced the previous {a.harness} handoff. Its waiting items, not in yours: {'; '.join(lost)}. If still open, run handoff again and include them.")
     if missing: print(f"Missing: {', '.join(missing)}. If the conversation has these (e.g. something you wait for from the user), run handoff again with them; pass '{UNSPEC}' if there is nothing.")
@@ -992,7 +1000,7 @@ def cmd_handoff(a):
     ht=handoff_text(s,a.mode,a.objective,a.next_action,a.note,fmt=load_manifest(root)['format']); save_state(d/'state.json',s); atomic_text(d/'handoff.md',ht); journal_step(d,'session_write')
     m=load_manifest(root); rel=agent_rel(m['handoff'],s.get('harness','unknown')); canonical=root/rel
     # Two windows of the same agent: tell the later one what it is about to replace without having seen it.
-    lost=replaced_items(root,m,rel,s.get('session_id'),stamp(s.get('started_at','')),s['handoff_fields']['waiting_on'])
+    lost=replaced_items(root,m,rel,s.get('session_id'),s.get('started_at',''),s['handoff_fields']['waiting_on'])
     ensure_gitignore(root,m)
     atomic_text(canonical,ht); s['handoff_promoted']=True; save_state(d/'state.json',s); journal_step(d,'canonical_promote'); print(f'Handoff saved: {canonical}')
     if lost: print(f"Replaced a handoff written by another session after this one started. Its waiting items, not in yours: {'; '.join(lost)}. If still open, run handoff again and include them.")

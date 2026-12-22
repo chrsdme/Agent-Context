@@ -6,6 +6,27 @@ TMP="$(mktemp -d /tmp/agent-context-selftest.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 export AGENT_CONTEXT_STATE_DIR="$TMP/state"
+# A bare `! grep` never trips set -e, so negative assertions go through this.
+assert_no_match() { # assert_no_match <grep args> : fails when grep finds a match (files or stdin)
+  if grep "$@"; then echo "assert_no_match: unexpected match: grep $*" >&2; return 1; fi
+}
+# Same problem for any other `! cmd`: assert the exact exit code instead.
+assert_rc() { # assert_rc <expected> <cmd...>
+  local want=$1 rc=0; shift; "$@" || rc=$?
+  if [ "$rc" != "$want" ]; then echo "assert_rc: exit $rc, expected $want: $*" >&2; return 1; fi
+}
+if out="$(bash -c "set -euo pipefail; $(declare -f assert_rc); assert_rc 1 true; echo REACHED" 2>/dev/null)" || [[ $out == *REACHED* ]]; then
+  echo "assert_rc did not stop on a wrong exit code"; exit 1
+fi
+assert_rc 1 false
+# negative test of the helper: under set -e a match must stop the script, directly and at the end of a pipe.
+printf 'NEEDLE\n' > "$TMP/needle"
+for form in 'assert_no_match -q NEEDLE "$1"' 'cat "$1" | assert_no_match -q NEEDLE'; do
+  if out="$(bash -c "set -euo pipefail; $(declare -f assert_no_match); $form; echo REACHED" _ "$TMP/needle" 2>/dev/null)" || [[ $out == *REACHED* ]]; then
+    echo "assert_no_match did not stop on a match: $form"; exit 1
+  fi
+done
+assert_no_match -q ABSENT "$TMP/needle"
 mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.local/bin"
 cp "$AC" "$HOME/.local/bin/agent-context"
 chmod 755 "$HOME/.local/bin/agent-context"
@@ -161,13 +182,13 @@ jq -nc --arg cwd "$REPO6" --arg sid "$R1" --arg pr "$PROMPT" '{hook_event_name:"
 jq -nc --arg cwd "$REPO6" --arg sid "$R1" --arg pr "$PROMPT" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:$pr}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO6" --harness "$H" --session-id "$R1" --mode rotate --objective "$PROMPT" --next-action next >/dev/null
 STATE_FILE="$(find "$AGENT_CONTEXT_STATE_DIR/repos" -path '*active*' -name state.json | xargs grep -l "$R1" | head -1)"
-! grep -qF "$JWT" "$STATE_FILE"
-! grep -qF 'ghp_faketokenfaketokenfaketoken1234' "$STATE_FILE"
-! grep -qF 'AKIAFAKEEXAMPLEKEYID' "$STATE_FILE"
-! grep -qF 'fakepassword' "$STATE_FILE"
-! grep -qF 'fakesessionvalue1234567890' "$STATE_FILE"
-! grep -qF "$JWT" "$REPO6/.ai/state/HANDOFF.$H.md"
-! grep -qF 'fakeapitoken1234567890' "$REPO6/.ai/state/HANDOFF.$H.md"
+assert_no_match -qF "$JWT" "$STATE_FILE"
+assert_no_match -qF 'ghp_faketokenfaketokenfaketoken1234' "$STATE_FILE"
+assert_no_match -qF 'AKIAFAKEEXAMPLEKEYID' "$STATE_FILE"
+assert_no_match -qF 'fakepassword' "$STATE_FILE"
+assert_no_match -qF 'fakesessionvalue1234567890' "$STATE_FILE"
+assert_no_match -qF "$JWT" "$REPO6/.ai/state/HANDOFF.$H.md"
+assert_no_match -qF 'fakeapitoken1234567890' "$REPO6/.ai/state/HANDOFF.$H.md"
 grep -q 'REDACTED' "$REPO6/.ai/state/HANDOFF.$H.md"
 # A real 40-char git SHA must survive redaction untouched.
 REALHEAD="$(git -C "$REPO6" rev-parse HEAD)"
@@ -202,7 +223,7 @@ jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"UserPromptSubmit",c
 jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"PostToolUse",cwd:$cwd,session_id:$sid,tool_name:"Bash",tool_input:{command:"pytest -q"},tool_response:{is_error:false}}' | "$AC" hook --harness "$H" >/dev/null
 jq -nc --arg cwd "$REPO7" --arg sid "$C2" '{hook_event_name:"Stop",cwd:$cwd,session_id:$sid,last_assistant_message:"All tests pass."}' | "$AC" hook --harness "$H" >/dev/null
 "$AC" handoff --repo "$REPO7" --harness "$H" --session-id "$C2" --mode rotate --objective "fix bug 2" --next-action "none" >/dev/null
-! grep -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.$H.md"
+assert_no_match -q 'no test-runner command' "$REPO7/.ai/state/HANDOFF.$H.md"
 
 # Acknowledge: recovery-side accept/reject/needs-clarification is logged.
 "$AC" acknowledge --repo "$REPO7" --harness "$H" --session-id "$C2" --status accepted --note "looked fine" >/dev/null
@@ -255,7 +276,7 @@ d=Path(sys.argv[1])
 PY6
 J4="journal444-$H"
 jq -nc --arg cwd "$REPO8" --arg sid "$J4" '{hook_event_name:"SessionStart",source:"startup",cwd:$cwd,session_id:$sid}' | "$AC" hook --harness "$H" >/dev/null
-! grep -q 'STALE-CANONICAL-PLACEHOLDER' "$REPO8/.ai/state/HANDOFF.$H.md"
+assert_no_match -q 'STALE-CANONICAL-PLACEHOLDER' "$REPO8/.ai/state/HANDOFF.$H.md"
 grep -q 'work' "$REPO8/.ai/state/HANDOFF.$H.md"
 
 # Fail-open: malformed stdin, and an unwritable state directory, must never make the hook exit non-zero
@@ -274,7 +295,7 @@ done
 # (checked against the real installed files, not just the source literal).
 for CFG in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
   if [ -f "$CFG" ]; then
-    ! jq -e '.hooks.PreToolUse[]?.hooks[]? | select(.command|contains("agent-context hook"))' "$CFG" >/dev/null 2>&1
+    jq -e '[.hooks.PreToolUse[]?.hooks[]? | select(.command|contains("agent-context hook"))] | length == 0' "$CFG" >/dev/null
   fi
 done
 
@@ -319,7 +340,7 @@ INSTHOME="$TMP/insthome"
 mkdir -p "$INSTHOME"
 HOME="$INSTHOME" AGENT_CONTEXT_STATE_DIR="$INSTHOME/state" bash "$ROOT_DIR/install.sh" --claude --yaml >/dev/null
 test -f "$INSTHOME/.claude/skills/handoff/SKILL.md"
-! test -e "$INSTHOME/.codex/skills/handoff/SKILL.md"
+test ! -e "$INSTHOME/.codex/skills/handoff/SKILL.md"
 jq -e '.default_format=="yaml"' "$INSTHOME/state/config.json" >/dev/null
 REPO10="$TMP/repo10"
 mkdir -p "$REPO10"
@@ -331,7 +352,7 @@ grep -q 'format = "yaml"' "$REPO10/.ai/project-context.toml"
 rm -rf "$INSTHOME"
 mkdir -p "$INSTHOME"
 HOME="$INSTHOME" AGENT_CONTEXT_STATE_DIR="$INSTHOME/state" bash "$ROOT_DIR/install.sh" --codex >/dev/null
-! test -e "$INSTHOME/.claude/skills/handoff/SKILL.md"
+test ! -e "$INSTHOME/.claude/skills/handoff/SKILL.md"
 test -f "$INSTHOME/.codex/skills/handoff/SKILL.md"
 jq -e '.default_format=="md"' "$INSTHOME/state/config.json" >/dev/null
 
@@ -450,8 +471,8 @@ jq -nc --arg cwd "$REPO16" --arg sid "$NEWPART" '{hook_event_name:"UserPromptSub
 jq -nc --arg cwd "$REPO16" --arg sid "$NEWPART" '{hook_event_name:"SessionEnd",cwd:$cwd,session_id:$sid,reason:"other"}' | AGENT_CONTEXT_STATE_DIR="$STATE16" "$AC" hook --harness claude >/dev/null
 DOCTOR16_OUT=$(AGENT_CONTEXT_STATE_DIR="$STATE16" "$AC" doctor --repo "$REPO16")
 echo "$DOCTOR16_OUT" | grep -qE 'INFO partial lifecycle observed \(project=doctor-closed-mask session='"$NEWPART"' .*\): SessionStart, UserPromptSubmit, SessionEnd; missing: PostToolUse, Stop'
-! echo "$DOCTOR16_OUT" | grep -q "PASS normal lifecycle observed (project=doctor-closed-mask session=$OLDFULL"
-! echo "$DOCTOR16_OUT" | grep -qE '^  PASS normal lifecycle observed'
+echo "$DOCTOR16_OUT" | assert_no_match -q "PASS normal lifecycle observed (project=doctor-closed-mask session=$OLDFULL"
+echo "$DOCTOR16_OUT" | assert_no_match -qE '^  PASS normal lifecycle observed'
 
 # No evidence at all -> INFO "not yet observed", never treated as a doctor failure (exit 0).
 # Runtime evidence is scanned across the whole registry (not just --repo), so this needs
