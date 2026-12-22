@@ -32,7 +32,7 @@ C="$(fbc fbc6)"; grep -q '^- CLAUDE-3' <<<"$C"; no grep -q 'FB-13' <<<"$C"
 FBY="$TMP/fb-yaml"; mkrepo "$FBY"; "$AC" init --repo "$FBY" --project fby --format yaml >/dev/null
 "$AC" handoff --repo "$FBY" --harness freebuff --waiting-on 'YAML-ITEM' >/dev/null
 grep -q '^harness: freebuff' "$FBY/.ai/state/HANDOFF.freebuff.md"
-hk "$FBY" claude SessionStart y1 '{"source":"startup"}' | card_of | grep -q '^- YAML-ITEM'
+grep -q '^- YAML-ITEM' <<<"$(hk "$FBY" claude SessionStart y1 '{"source":"startup"}' | card_of)"
 # Negative: not initialized / manifest of another repository => exit 4, nothing written.
 NI="$TMP/fb-noinit"; mkrepo "$NI"; rc=0; "$AC" handoff --repo "$NI" --harness freebuff --waiting-on x >/dev/null 2>&1 || rc=$?
 test "$rc" = 4; test ! -e "$NI/.ai"; test ! -e "$NI/.gitignore"
@@ -57,3 +57,30 @@ EX="$(sed -n 's/^ *Correct flags: `\(.*\)`$/\1/p' "$SK")"; test -n "$EX"
 eval "\"\$AC\" handoff --repo \"\$FB\" --harness freebuff $EX" > "$TMP/fb2.out"; no grep -q '^Missing:' "$TMP/fb2.out"
 grep -q '^- the server name' "$F"; grep -q '^- the budget' "$F"
 hpass 'G2: Freebuff skill has the five flags, the worked example (accepted by the CLI) and the Missing: step, and never names another harness'
+
+# ---- G3: install.sh --freebuff copies only the skill; hooks.json and mcp.json stay byte-identical ----
+IH="$TMP/fbhome"; mkdir -p "$IH/.agents" "$IH/.freebuff" "$IH/.claude" "$IH/.codex"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]}]}}' > "$IH/.agents/hooks.json"
+printf '{ "mcpServers": {} }\n' > "$IH/.agents/mcp.json"; cp "$IH/.agents/mcp.json" "$IH/.freebuff/mcp.json"
+snapshot() { (cd "$IH" && find . -type f -exec md5sum {} + | sort -k2); }
+inst() { HOME="$IH" AGENT_CONTEXT_STATE_DIR="$IH/state" bash "$ROOT_DIR/install.sh" "$@"; }
+B="$(snapshot)"; inst --freebuff --dry-run > "$TMP/fb3.out"; test "$(snapshot)" = "$B"
+grep -qF "write   $IH/.agents/skills/handoff/SKILL.md  (new file)" "$TMP/fb3.out"; grep -q '^WARNING: ' "$TMP/fb3.out"
+inst --freebuff >/dev/null
+cmp -s "$SK" "$IH/.agents/skills/handoff/SKILL.md"
+test "$(snapshot | grep -v ' ./.agents/skills/handoff/SKILL.md$')" = "$B"   # the only new file, everything else byte-identical
+A="$(snapshot)"; inst --freebuff >/dev/null; test "$(snapshot)" = "$A"     # idempotent: no backup
+grep -q 'already up to date' <<<"$(inst --freebuff --dry-run)"
+# A modified skill is backed up on install and left alone on uninstall.
+echo 'mine' >> "$IH/.agents/skills/handoff/SKILL.md"
+grep -q '^Left .* in place (modified since install)' <<<"$(inst --freebuff --uninstall)"; grep -qx mine "$IH/.agents/skills/handoff/SKILL.md"
+inst --freebuff >/dev/null
+test "$(find "$IH/.agents/skills/handoff" -name 'SKILL.md.backup-*' | wc -l)" = 1; grep -qx mine "$IH"/.agents/skills/handoff/SKILL.md.backup-*
+rm "$IH"/.agents/skills/handoff/SKILL.md.backup-*
+inst --freebuff --uninstall --dry-run >/dev/null; test -e "$IH/.agents/skills/handoff/SKILL.md"
+inst --freebuff --uninstall >/dev/null; test ! -e "$IH/.agents/skills/handoff"; test "$(snapshot)" = "$B"
+rc=0; inst --freebuff --uninstall --purge-state >/dev/null 2>&1 || rc=$?; test "$rc" = 2
+# With a current binary there is no warning.
+mkdir -p "$IH/.local/bin"; install -m 0755 "$AC" "$IH/.local/bin/agent-context"
+no grep -q '^WARNING' <<<"$(inst --freebuff)"
+hpass 'G3: install.sh --freebuff adds only the skill (dry-run, backup, idempotent, uninstall); hooks.json and mcp.json unchanged; warns about an old binary'
