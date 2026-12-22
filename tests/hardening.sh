@@ -764,3 +764,30 @@ C="$(r1card r1foreign)"; grep -q 'ask for the workstream' <<<"$C"
 # the managed AGENTS.md block says the same as the card.
 grep -q 'names no durable handoff' "$R1/AGENTS.md"
 hpass 'R1: with a durable handoff and no predecessor the card continues from it; without one it still asks for the workstream'
+
+# ---- D1: delegated child leaves no trace; `event` records a delegation without content ----
+DG="$TMP/delegrepo"; mkrepo "$DG"; "$AC" init --repo "$DG" --project deleg >/dev/null
+dg_parent() { hk "$DG" claude SessionStart par '{"source":"startup"}' >/dev/null; hk "$DG" claude UserPromptSubmit par '{"prompt":"PARENT-TASK"}' >/dev/null; hk "$DG" claude Stop par '{"last_assistant_message":"ok"}' >/dev/null; }
+dg_child() { hk "$DG" claude SessionStart kid '{"source":"startup"}'; hk "$DG" claude UserPromptSubmit kid '{"prompt":"CHILD-TASK"}'; hk "$DG" claude Stop kid '{"last_assistant_message":"ok"}'; hk "$DG" claude SessionEnd kid '{"reason":"clear"}'; }
+dg_parent
+SNAP="$(find "$AGENT_CONTEXT_STATE_DIR" -type f -exec md5sum {} + | sort)"
+test "$(AGENT_DELEGATE_DEPTH=1 dg_child | sort -u)" = '{}'
+test "$(find "$AGENT_CONTEXT_STATE_DIR" -type f -exec md5sum {} + | sort)" = "$SNAP"
+grep -q '^Last request: PARENT-TASK' <<<"$(hk "$DG" claude SessionStart next1 '{"source":"startup"}' | jq -r '.hookSpecificOutput.additionalContext')"
+( cd "$DG" && AGENT_DELEGATE_DEPTH=1 assert_rc 4 "$AC" handoff --harness claude --session-id par --objective o --next-action n 2>/dev/null )
+test ! -e "$DG/.ai/state/HANDOFF.claude.md"
+# Negative control: without the variable the same child does take over the card.
+# sleep 1: the predecessor is the session with the latest activity, kept in whole seconds (activity_epoch). If the parent
+# and the child work within the same second they tie and the parent wins, so this check failed intermittently.
+sleep 1
+AGENT_DELEGATE_DEPTH=0 dg_child >/dev/null
+grep -q '^Last request: CHILD-TASK' <<<"$(hk "$DG" claude SessionStart next2 '{"source":"startup"}' | jq -r '.hookSpecificOutput.additionalContext')"
+"$AC" event --repo "$DG" --type delegation --id d-1 --target codex --mode read-only --duration 7 --exit-code 0
+DGF="$(find "$AGENT_CONTEXT_STATE_DIR/repos" -name delegations.jsonl)"
+jq -e '.id=="d-1" and .target=="codex" and .mode=="read-only" and .duration_s==7 and .exit_code==0 and (keys|length)==7' "$DGF" >/dev/null
+test "$(stat -c %a "$DGF")" = 600
+# Not opted in: no-op. Delegated child: no-op.
+DGN="$TMP/delegnoinit"; mkrepo "$DGN"; "$AC" event --repo "$DGN" --type delegation --id d-2 --target claude --mode write --duration 1 --exit-code 6
+AGENT_DELEGATE_DEPTH=1 "$AC" event --repo "$DG" --type delegation --id d-3 --target claude --mode write --duration 1 --exit-code 0
+test "$(cat "$DGF" | wc -l)" = 1; test "$(find "$AGENT_CONTEXT_STATE_DIR/repos" -name delegations.jsonl | wc -l)" = 1
+hpass 'D1: hooks and handoff of a delegated child (AGENT_DELEGATE_DEPTH) leave the parent card and state untouched; `event` stores ids and numbers only, opt-in'
