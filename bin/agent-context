@@ -15,6 +15,9 @@ RECENT_ACTIVE=900  # sessions with an event this recent make `handoff` without a
 AGENTS=('claude','codex','freebuff')  # one durable handoff file per agent, so they never overwrite or wait for each other
 HOOKLESS=('freebuff',)  # agents without lifecycle hooks: handoff file only
 STATE_ENV='AGENT_CONTEXT_STATE_DIR'
+DELEGATE_ENV='AGENT_DELEGATE_DEPTH'  # set by agent-delegate in the child agent: it must leave no trace in the parent's continuity
+def delegated(): return os.environ.get(DELEGATE_ENV,'').strip() not in ('','0')
+DELEGATIONS_MAX=200
 # Normal-runtime lifecycle events every session is expected to emit. PostToolUse
 # is included even though material_events only records material tool calls;
 # hook_events_seen (see mark_hook_event) records first-observation for every
@@ -887,7 +890,15 @@ def mark_hook_event(s,ev):
     if not isinstance(seen,dict): seen={}; s['hook_events_seen']=seen
     if ev in seen: return False
     seen[ev]=now_iso(); return True
+def cmd_event(a):
+    # One line per delegation, written by the parent side. Ids and numbers only: no prompt, no output, no path.
+    root=git_root(a.repo or os.getcwd())
+    if delegated() or not root or not manifest_file(root).exists() or not identity_ok(root): return 0
+    rec={'ts':iso_ms(),'type':a.type,'id':one_line(a.id,80),'target':a.target,'mode':a.mode,'duration_s':a.duration,'exit_code':a.exit_code}
+    ring_append(repo_dir(root)/'delegations.jsonl',json.dumps(rec,separators=(',',':')),DELEGATIONS_MAX)
+    return 0
 def cmd_hook(a):
+    if delegated(): print('{}'); return 0
     try: payload=json.load(sys.stdin)
     except Exception: print('{}'); return 0
     ev=str(payload.get('hook_event_name') or ''); h=a.harness
@@ -978,6 +989,7 @@ def cmd_handoff_hookless(a,root):
     if missing: print(f"Missing: {', '.join(missing)}. If the conversation has these (e.g. something you wait for from the user), run handoff again with them; pass '{UNSPEC}' if there is nothing.")
     return 0
 def cmd_handoff(a):
+    if delegated(): print('ERROR: a delegated agent must not write the handoff; return your result to the caller. Nothing was written.',file=sys.stderr); return 4
     root=git_root(a.repo or os.getcwd())
     if not root: print('ERROR: not inside a Git repository',file=sys.stderr); return 2
     if a.harness in HOOKLESS: return cmd_handoff_hookless(a,root)
@@ -1243,6 +1255,7 @@ def parser():
     x=sp.add_parser('init'); x.add_argument('--repo'); x.add_argument('--project'); x.add_argument('--format',choices=['md','yaml']); x.add_argument('--no-commit-handoff',action='store_true',help='write commit = false (HANDOFF.md ignored by git)'); x.set_defaults(func=cmd_init)
     x=sp.add_parser('set-default-format'); x.add_argument('--format',required=True,choices=['md','yaml']); x.set_defaults(func=cmd_set_default_format)
     x=sp.add_parser('hook'); x.add_argument('--harness',required=True,choices=['claude','codex']); x.set_defaults(func=cmd_hook)
+    x=sp.add_parser('event',help='record a delegation (written by agent-delegate)'); x.add_argument('--repo'); x.add_argument('--type',required=True,choices=['delegation']); x.add_argument('--id',required=True); x.add_argument('--target',required=True,choices=AGENTS); x.add_argument('--mode',required=True,choices=['read-only','write','brief']); x.add_argument('--duration',required=True,type=int); x.add_argument('--exit-code',required=True,type=int); x.set_defaults(func=cmd_event)
     x=sp.add_parser('handoff'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--session-id'); x.add_argument('--mode',choices=['checkpoint','rotate','final'],default='rotate'); x.add_argument('--objective'); x.add_argument('--next-action'); x.add_argument('--note'); x.add_argument('--waiting-on',action='append',help='what the agent waits for from the user; repeat or use newlines (max 3 lines kept)'); x.add_argument('--decisions',action='append',help='decision taken; repeat or use newlines (last 5, one line each)'); x.add_argument('--deployed',action='append',help='deploy/rollback state; repeat or use newlines (max 2 lines kept)'); x.add_argument('--force-promote',action='store_true',help=argparse.SUPPRESS); x.set_defaults(func=cmd_handoff)  # --force-promote: kept for old callers, nothing blocks
     x=sp.add_parser('dump',help='switch on/off, show, clear the opt-in raw payload dump'); g=x.add_mutually_exclusive_group(required=True); g.add_argument('--show',action='store_true'); g.add_argument('--clear',action='store_true'); g.add_argument('--on',action='store_true'); g.add_argument('--off',action='store_true'); x.set_defaults(func=cmd_dump)
     x=sp.add_parser('recover'); x.add_argument('--repo'); x.add_argument('--harness',choices=AGENTS); x.add_argument('--list',action='store_true'); x.add_argument('--session'); x.set_defaults(func=cmd_recover)
