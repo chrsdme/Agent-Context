@@ -2,6 +2,8 @@
 
 ![Agent Context](assets/git-profile/banner.svg)
 
+[![Install](assets/git-profile/nav-1.svg)](#install) [![Commands](assets/git-profile/nav-2.svg)](#commands) [![Design](assets/git-profile/nav-3.svg)](#design)
+
 </div>
 
 # agent-context v1.3
