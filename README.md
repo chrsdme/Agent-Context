@@ -1,3 +1,9 @@
+<div align="center">
+
+![Agent Context](assets/git-profile/banner.svg)
+
+</div>
+
 # agent-context v1.3
 
 English | [Română](README.ro.md)
